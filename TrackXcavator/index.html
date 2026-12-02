@@ -116,6 +116,21 @@
 .sr-funnel b { display:block; font-size:1.25rem; } .sr-funnel small { color:#6c757d; }
 .sr-funnel .amt { color:#198754; font-weight:600; font-size:.8rem; }
 #srItemsTable td { font-size:.8rem; vertical-align:top; }
+
+/* ===== r17: ตรวจ PM รายคัน ===== */
+.pmc-chip { display:inline-block; min-width:46px; text-align:center; border-radius:7px; padding:2px 6px; margin:2px 2px; font-size:.74rem; font-weight:700; border:1px solid transparent; white-space:nowrap; }
+.pmc-chip.done { background:#d1e7dd; color:#0f5132; }
+.pmc-chip.coupon { background:#cfe2ff; color:#084298; border-color:#9ec5fe; }
+.pmc-chip.parts { background:#ffe5d0; color:#984c0c; border-color:#fecba1; }
+.pmc-chip.skipped { background:#dc3545; color:#fff; }
+.pmc-chip.overdue { background:#fff3cd; color:#b02a37; border:1.5px solid #dc3545; }
+.pmc-chip.due { background:#fff3cd; color:#664d03; border-color:#ffe69c; }
+.pmc-chip.pending { background:#f1f3f5; color:#adb5bd; font-weight:500; }
+.pmc-chip.act { cursor:pointer; } .pmc-chip.act:hover { filter:brightness(.9); }
+.pmc-chip.sel { outline:2px solid #212529; outline-offset:1px; }
+#pmcTable td { font-size:.82rem; vertical-align:middle; }
+.pmc-todo b { color:#b02a37; }
+.pmc-kpi .ov-kpi.active { outline:3px solid var(--kc); }
 </style>
 
   <style>
@@ -965,10 +980,14 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
           <button class="nav-link me-2" data-app="exc" data-bs-toggle="pill" data-bs-target="#tab-dashboard" type="button" onclick="loadDashboardData()">
             <i class="fa-solid fa-table-cells me-2"></i> ตารางสถานะเครื่องจักร
           </button>
+          <button class="nav-link me-2" id="navPmCheckBtn" data-app="exc" data-bs-toggle="pill" data-bs-target="#tab-pmcheck" type="button" onclick="loadPmCheck()">
+            <i class="fa-solid fa-list-check me-2"></i> ติดตามงาน PM
+            <span class="badge rounded-pill bg-danger ms-1 d-none" id="pmcNavBadge" title="คันที่ยังไม่ทำ PM บางรอบ"></span>
+          </button>
           <button class="nav-link me-2" data-app="exc" data-bs-toggle="pill" data-bs-target="#tab-history" type="button" onclick="loadHistoryData()">
             <i class="fa-solid fa-clock-rotate-left me-2"></i> บันทึกประวัติการทำ PM
           </button>
-          <button class="nav-link me-2" data-app="exc" data-bs-toggle="pill" data-bs-target="#tab-matrix" type="button" onclick="loadPMMatrix()">
+          <button class="nav-link me-2 d-none" data-app="exc" data-bs-toggle="pill" data-bs-target="#tab-matrix" type="button" onclick="loadPMMatrix()">
             <i class="fa-solid fa-diagram-project me-2"></i> สถานะ PM Matrix (Workflow)
           </button>
           <button class="nav-link" data-app="exc" data-bs-toggle="pill" data-bs-target="#tab-coupon" type="button" onclick="loadCouponRefund()">
@@ -981,10 +1000,6 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
           <button class="nav-link me-2" id="navMaintBtn" data-app="svc" data-bs-toggle="pill" data-bs-target="#tab-maint" type="button" onclick="loadMaintenanceJobs()">
             <i class="fa-solid fa-screwdriver-wrench me-2"></i> รายการงานซ่อม / แจ้งซ่อม
             <span class="badge rounded-pill bg-warning text-dark ms-1 d-none" id="mjNavBadge" title="งานที่รอดำเนินการ"></span>
-          </button>
-          <button class="nav-link me-2 d-none" id="navReportBtn" data-app="common" data-bs-toggle="pill" data-bs-target="#tab-report" type="button" onclick="loadSupervisorReport()">
-            <i class="fa-solid fa-clipboard-check me-2"></i> รายงานหัวหน้างาน
-            <span class="badge rounded-pill bg-danger ms-1 d-none" id="srNavBadge" title="งานล่าช้า"></span>
           </button>
           <button class="nav-link d-none" id="navUsersBtn" data-app="common" data-bs-toggle="pill" data-bs-target="#tab-users" type="button" onclick="loadUsers()">
             <i class="fa-solid fa-users-gear me-2"></i> สมาชิก
@@ -1040,9 +1055,6 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
                 <div class="app-card-go">เข้าสู่ระบบงานบริการ &amp; ซ่อม <i class="fa-solid fa-arrow-right ms-1"></i></div>
               </div>
             </div>
-          </div>
-          <div class="text-center mt-4 d-none" id="homeReportLink">
-            <button class="btn btn-danger" onclick="enterApp(lastAppPref(), '#tab-report')"><i class="fa-solid fa-clipboard-check me-1"></i> รายงานติดตามงาน (หัวหน้างาน)</button>
           </div>
           <div class="text-center mt-4 d-none" id="homeAdminLinks">
             <button class="btn btn-sm btn-outline-secondary" onclick="enterApp(lastAppPref(), '#tab-users')"><i class="fa-solid fa-users-gear me-1"></i> จัดการสมาชิก</button>
@@ -1427,6 +1439,37 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
 
           </div>
 
+        </div>
+
+        <!-- ✅ r17: ตรวจ PM รายคัน — รายไหนยังไม่ทำรอบไหน -->
+        <div class="tab-pane fade" id="tab-pmcheck">
+          <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+            <h5 class="fw-bold mb-0"><i class="fa-solid fa-list-check text-danger me-2"></i>ติดตามงาน PM</h5>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-success" onclick="exportPmCheck()"><i class="fa-solid fa-file-excel me-1"></i>Excel</button>
+              <button class="btn btn-sm btn-dark" onclick="printPmCheck()"><i class="fa-solid fa-print me-1"></i>พิมพ์</button>
+            </div>
+          </div>
+          <div class="row g-3 mb-3" id="pmcKpis"></div>
+          <div class="ov-card mb-3">
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+              <div class="btn-group btn-group-sm flex-wrap" id="pmcFilterBtns" role="group"></div>
+              <select id="pmcRound" class="form-select form-select-sm" style="width:auto" onchange="renderPmCheck()"><option value="">ทุกรอบ ชม.</option></select>
+              <select id="pmcModel" class="form-select form-select-sm" style="width:auto" onchange="renderPmCheck()"><option value="">ทุกรุ่น</option></select>
+              <input type="search" id="pmcSearch" class="form-control form-control-sm" style="max-width:240px" placeholder="ค้นหา เลขเครื่อง / ลูกค้า / เบอร์" oninput="renderPmCheck()">
+              <span class="small text-muted ms-auto" id="pmcCount"></span>
+            </div>
+            <div class="pmc-legend small mb-2">
+              <span class="pmc-chip done">✓ ทำแล้ว</span><span class="pmc-chip coupon">฿ ค้างคูปอง</span><span class="pmc-chip parts">📦 อะไหล่ค้าง</span>
+              <span class="pmc-chip skipped">✗ ข้ามรอบ</span><span class="pmc-chip overdue">! เลยกำหนด</span><span class="pmc-chip due">ใกล้ถึงรอบ</span><span class="pmc-chip pending">รอรอบ</span>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0" id="pmcTable">
+                <thead class="table-light"><tr><th>เครื่อง / ลูกค้า</th><th class="text-center">ชม.ปัจจุบัน</th><th>รอบ PM (ชม.)</th><th>ต้องตาม</th><th class="text-end">คูปองค้าง</th></tr></thead>
+                <tbody id="pmcBody"><tr><td colspan="5" class="ov-empty">กำลังโหลด...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- แท็บ 2: ประวัติ PM -->
@@ -1844,59 +1887,6 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
         </div>
 
         <!-- แท็บ: สมาชิก (admin เท่านั้น) -->
-        <!-- 📋 r14: รายงานติดตามงานสำหรับหัวหน้างาน -->
-        <div class="tab-pane fade" id="tab-report">
-          <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-            <h5 class="fw-bold mb-0"><i class="fa-solid fa-clipboard-check text-danger me-2"></i>รายงานติดตามงาน (หัวหน้างาน)</h5>
-            <div class="d-flex gap-2 align-items-center flex-wrap">
-              <small class="text-muted" id="srUpdated">-</small>
-              <button class="btn btn-sm btn-outline-secondary" onclick="loadSupervisorReport(true)"><i class="fa-solid fa-rotate me-1"></i>รีเฟรช</button>
-              <button class="btn btn-sm btn-outline-success" onclick="exportSupervisorReport()"><i class="fa-solid fa-file-excel me-1"></i>Excel</button>
-              <button class="btn btn-sm btn-dark" onclick="printSupervisorReport()"><i class="fa-solid fa-print me-1"></i>พิมพ์</button>
-            </div>
-          </div>
-          <div class="row g-3 mb-3 sr-kpi" id="srKpiRow"><div class="col-12 ov-empty">กำลังโหลด...</div></div>
-          <div class="row g-3 mb-3">
-            <div class="col-lg-7"><div class="ov-card h-100">
-              <h6><i class="fa-solid fa-ticket text-danger me-1"></i>คูปอง Yanmar — สิทธิ์ / ได้รับ / เงินคืน</h6>
-              <div id="srCoupon"><div class="ov-empty">กำลังโหลด...</div></div>
-            </div></div>
-            <div class="col-lg-5"><div class="ov-card h-100">
-              <h6><i class="fa-solid fa-screwdriver-wrench text-danger me-1"></i>งานที่ทำแล้ว</h6>
-              <div id="srService"><div class="ov-empty">กำลังโหลด...</div></div>
-            </div></div>
-          </div>
-          <div class="row g-3 mb-3">
-            <div class="col-lg-7"><div class="ov-card h-100">
-              <h6><i class="fa-solid fa-layer-group text-danger me-1"></i>งานค้าง แยกตามเรื่องที่ติด <span class="text-muted fw-normal small">(คลิกเพื่อกรอง)</span></h6>
-              <div id="srCats"><div class="ov-empty">กำลังโหลด...</div></div>
-            </div></div>
-            <div class="col-lg-5"><div class="ov-card h-100">
-              <h6><i class="fa-solid fa-user-gear text-danger me-1"></i>งานค้างตามช่าง / ผู้รับผิดชอบ</h6>
-              <div id="srOwners"><div class="ov-empty">กำลังโหลด...</div></div>
-            </div></div>
-          </div>
-          <div class="ov-card mb-3">
-            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
-              <h6 class="mb-0 me-auto"><i class="fa-solid fa-hourglass-half text-danger me-1"></i>รายการที่ต้องติดตาม (เรียงตามวันที่ค้างมากสุด)</h6>
-              <select id="srCatFilter" class="form-select form-select-sm" style="width:auto" onchange="renderSupervisorItems()"><option value="">ทุกเรื่อง</option></select>
-              <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="srLateOnly" checked onchange="renderSupervisorItems()"><label class="form-check-label small" for="srLateOnly">เฉพาะที่ล่าช้า</label></div>
-              <input type="search" id="srSearch" class="form-control form-control-sm" style="max-width:200px" placeholder="ค้นหา เครื่อง/ลูกค้า/ช่าง" oninput="renderSupervisorItems()">
-            </div>
-            <div class="table-responsive">
-              <table class="table table-hover align-middle mb-0" id="srItemsTable">
-                <thead class="table-light"><tr><th class="text-center">ค้าง (วัน)</th><th>เรื่อง</th><th>ติดอะไร</th><th>เครื่อง / ลูกค้า</th><th>ตั้งแต่</th><th>ผู้รับผิดชอบ</th><th>อ้างอิง</th></tr></thead>
-                <tbody id="srItemsBody"><tr><td colspan="7" class="ov-empty">กำลังโหลด...</td></tr></tbody>
-              </table>
-            </div>
-            <div class="small text-muted mt-2" id="srRuleNote"></div>
-          </div>
-          <div class="ov-card mb-3">
-            <h6><i class="fa-solid fa-calendar-days text-danger me-1"></i>6 เดือนล่าสุด</h6>
-            <div class="table-responsive"><table class="table table-sm mb-0" id="srMonthTable"><thead class="table-light"><tr><th>เดือน</th><th class="text-end">งาน PM</th><th class="text-end">ได้รับคูปอง</th><th class="text-end">เปิดงานซ่อม</th><th class="text-end">ปิดงานซ่อม</th></tr></thead><tbody id="srMonthBody"></tbody></table></div>
-          </div>
-        </div>
-
         <div class="tab-pane fade" id="tab-users">
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <h5 class="fw-bold mb-0"><i class="fa-solid fa-users-gear text-danger me-2"></i>จัดการสมาชิก</h5>
@@ -2026,6 +2016,28 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
             <div class="col-md-12">
               <label class="form-label small fw-bold">อาการ / ปัญหาที่แจ้ง</label>
               <textarea class="form-control form-control-sm" id="mjfProblem" rows="3"></textarea>
+            </div>
+            <!-- 📦 r16: รายการจัดอะไหล่จากระบบจัดอะไหล่ (PartsShip) -->
+            <div class="col-12">
+              <div class="model-parts-panel" id="mjPartsPanel">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                  <span class="fw-semibold" style="font-size:.8rem;"><i class="fa-solid fa-boxes-packing text-danger me-1"></i>รายการจัดอะไหล่ <span class="text-muted fw-normal">(จากระบบจัดอะไหล่ · ไม่บังคับ)</span>
+                    <span id="mjPartsCount" class="badge bg-danger ms-1 d-none"></span></span>
+                  <button type="button" class="btn btn-dark btn-sm py-0 px-2" style="font-size:.74rem;" onclick="mjPrintParts()"><i class="fa-solid fa-print me-1"></i>พิมพ์ใบจัดอะไหล่</button>
+                </div>
+                <div class="ps-bar mb-2">
+                  <div class="row g-2 align-items-center">
+                    <div class="col-md-4"><select id="mjPsType" class="form-select form-select-sm ps-type" onchange="mjPsOnType()"><option value="">— ประเภท —</option></select></div>
+                    <div class="col-md-6"><select id="mjPsTopic" class="form-select form-select-sm ps-topic" onchange="mjPsSelectTopic(this.value)" disabled><option value="">— เลือกหัวข้อ —</option></select></div>
+                    <div class="col-md-2 d-flex gap-1 justify-content-end">
+                      <button type="button" class="btn btn-sm btn-outline-secondary" title="โหลดใหม่" onclick="mjPsReload()"><i class="fa-solid fa-rotate"></i></button>
+                      <a class="btn btn-sm btn-outline-success" target="_blank" rel="noopener" title="เปิดระบบจัดอะไหล่" href="https://itmanager-rst.github.io/Rst_It_Report/PartsShip/index.html"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                    </div>
+                  </div>
+                  <div id="mjPsSuggest" class="small mt-1 text-muted"></div>
+                </div>
+                <div id="mjPartsList" class="row g-1"><div class="col-12 text-muted" style="font-size:.75rem;">ค้นลูกค้า/ใส่รุ่นรถ ระบบจะเสนอหัวข้อให้ หรือเลือก ประเภท → หัวข้อ เอง</div></div>
+              </div>
             </div>
             <div class="col-md-6">
               <label class="form-label small fw-bold">มอบหมายให้ช่าง (เลือกได้หลายคน = ทีม) <span class="text-muted fw-normal">(ไม่บังคับ)</span></label>
@@ -7803,7 +7815,7 @@ function printSupervisorReport() {
 // ---------- ผูกเข้ากับระบบเดิม ----------
 (function r14Init() {
   wrAttachSearch({ input: 'pmCustSearch', results: 'pmCustResults', status: 'pmCustStatus', includePm: true, onPickWr: pmFillFromWr, onPickPm: m => pmFillFromPmMachine(m, null) });
-  wrAttachSearch({ input: 'mjfCustSearch', results: 'mjfCustResults', status: 'mjfCustStatus', includePm: true, onPickWr: mjFillFromWr, onPickPm: mjFillFromPm });
+  wrAttachSearch({ input: 'mjfCustSearch', results: 'mjfCustResults', status: 'mjfCustStatus', includePm: true, onPickWr: r => mjFillFromWr(r), onPickPm: m => mjFillFromPm(m) });
   pmRenderRoundChips();
   pmLoadModelSelect();
 
@@ -8057,6 +8069,527 @@ pmPrintParts = function () {
   const _reset = resetTicketForm;
   resetTicketForm = function () { PS.lastKey = ''; PS.topic = ''; _reset(); const s = document.getElementById('psSuggest'); if (s && PS.data) psRenderSuggest('', 0, [], ''); };
 })();
+
+</script>
+<script>
+// ==========================================================================
+// 📦 r16: รายการจัดอะไหล่ (PartsShip) ในงานซ่อม/บริการรถแทรกเตอร์ (หน้าจ่ายงาน · รายละเอียดงาน · ใบงาน · ปิดงาน)
+// ==========================================================================
+const MJPS = { topic: '', rows: [], checked: new Set(), open: false, manual: false };
+
+/** พิมพ์ใบจัดอะไหล่ (ใช้ร่วมกันทั้งงาน PM และงานซ่อม) — rows: [{no,name,price,qty,place}] */
+function psPrintPickList(info, rows) {
+  if (!rows.length) return alert('ยังไม่มีรายการอะไหล่ — เลือกหัวข้อจากระบบจัดอะไหล่ก่อน');
+  const money = n => (n === '' || n == null || !Number(n)) ? '-' : Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const qty = rows.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+  const amt = rows.reduce((s, r) => s + (Number(r.price) || 0) * (Number(r.qty) || 0), 0);
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  const docNo = `PK${String(now.getFullYear() + 543).slice(2)}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  const date = now.toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric' }) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ' น.';
+  const w = window.open('', '_blank', 'width=900,height=1000');
+  if (!w) return alert('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองใหม่');
+  const kv = (info.lines || []).map(([k, v]) => `<div><span>${wrEsc(k)}</span>${v}</div>`).join('');
+  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8"><title>ใบจัดอะไหล่ ${wrEsc(docNo)}</title><style>
+    @page { size:A4; margin:10mm; } body { font-family:'Sarabun',Tahoma,sans-serif; color:#000; font-size:12pt; }
+    .co { text-align:center; line-height:1.35; } .co .nm { font-size:1.3em; font-weight:700; } .co .ad { font-size:.8em; }
+    .top { display:flex; justify-content:space-between; align-items:flex-start; } .pg { text-align:right; font-size:.8em; white-space:nowrap; }
+    .ttl { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #000; padding:2px 0 4px; margin:6px 0; }
+    .ttl h2 { flex:1; text-align:center; margin:0; font-size:1.5em; } .ttl .side { min-width:40mm; font-size:.85em; }
+    .set { font-weight:700; border:1.5px solid #000; padding:4px 8px; margin-bottom:6px; }
+    .cust { display:grid; grid-template-columns:1fr 1fr; gap:2px 16px; font-size:.9em; margin-bottom:6px; }
+    .cust span { color:#444; display:inline-block; min-width:32mm; }
+    table { width:100%; border-collapse:collapse; } th, td { border:1px solid #000; padding:3px 6px; } th { background:#e9e9e9; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .c { text-align:center; } .r { text-align:right; } .b { font-weight:700; } .nw { white-space:nowrap; }
+    .box { display:inline-block; width:13px; height:13px; border:1.5px solid #000; } tr { page-break-inside:avoid; }
+    .sign { display:flex; gap:16px; margin-top:28px; } .sign div { flex:1; text-align:center; } .sign .line { border-bottom:1px dotted #000; height:26px; margin-bottom:3px; }
+  </style></head><bo${'dy'}>
+    <div class="top"><div style="width:30mm"></div><div class="co"><div class="nm">${wrEsc(PS_COMPANY.name)}</div><div class="ad">${wrEsc(PS_COMPANY.address)}</div>
+      <div class="ad">เลขประจำตัวผู้เสียภาษี ${wrEsc(PS_COMPANY.taxId)}&nbsp; โทร. ${wrEsc(PS_COMPANY.phone)}</div></div>
+      <div class="pg">เลขที่ ${docNo}<br>วันที่ ${wrEsc(date)}<br>ผู้พิมพ์ ${wrEsc(currentUser || '-')}</div></div>
+    <div class="ttl"><div class="side">ประเภท: <b>${wrEsc(info.category || '-')}</b></div><h2>${wrEsc(info.title || 'ใบจัดอะไหล่')}</h2><div class="side r">${wrEsc(info.ref || 'ต้นฉบับ')}</div></div>
+    <div class="set">หัวข้อ: ${wrEsc(info.topic || 'รายการที่เลือกเอง')}</div>
+    <div class="cust">${kv}</div>
+    <table><thead><tr><th style="width:5%">#</th><th style="width:18%">รหัส</th><th>รายชื่อ</th><th style="width:10%">ราคา</th><th style="width:8%">จำนวน</th><th style="width:11%">Place</th><th style="width:6%">จัด</th></tr></thead>
+    <tbody>${rows.map((r, i) => `<tr><td class="c">${i + 1}</td><td class="nw">${wrEsc(r.no)}</td><td>${wrEsc(r.name)}</td><td class="r">${money(r.price)}</td>
+      <td class="c b">${r.qty === '' || r.qty == null ? '-' : wrEsc(r.qty)}</td><td class="c b">${wrEsc(r.place) || '-'}</td><td class="c"><span class="box"></span></td></tr>`).join('')}
+      <tr><td colspan="3" class="r b">รวม ${rows.length} รายการ</td><td class="r b">${money(amt)}</td><td class="c b">${qty}</td><td colspan="2"></td></tr></tbody></table>
+    ${info.remark ? `<div style="margin-top:6px">หมายเหตุ: ${wrEsc(info.remark)}</div>` : ''}
+    <div class="sign"><div><div class="line"></div>ผู้จัดของ</div><div><div class="line"></div>ช่าง / ผู้รับของ</div><div><div class="line"></div>ผู้อนุมัติ</div></div>
+  </bo${'dy'}></html>`);
+  w.document.close(); w.focus();
+  setTimeout(() => { try { w.print(); } catch (e) {} }, 600);
+}
+
+// ฟอร์ม PM ใช้ตัวพิมพ์ร่วม
+pmPrintParts = function () {
+  const g = id => ((document.getElementById(id) || {}).value || '').trim();
+  const round = Number(g('inpPmRound')) || 0;
+  const on = new Set(Array.from(document.querySelectorAll('#modelPartsChecklist .model-part-cb:checked')).map(cb => String(cb.dataset.value).toLowerCase()));
+  const rows = modelPartsState.parts.filter(p => on.has(getModelPartValue(p).toLowerCase()))
+    .map(p => ({ no: p.partNo || '', name: p.maintenancePart || p.partNo || '', price: p.price, qty: p.qty, place: p.place || '' }));
+  const known = new Set(modelPartsState.parts.map(p => getModelPartValue(p).toLowerCase()));
+  splitPartsList(g('inpPartsStore')).filter(v => !known.has(v.toLowerCase())).forEach(v => rows.push({ no: '', name: v, price: '', qty: '', place: '' }));
+  psPrintPickList({
+    title: 'ใบจัดอะไหล่ (งานบริการ PM)', topic: PS.topic, category: PS.topic && PS.data ? PS.data.topicCat[PS.topic] : '', remark: g('inpRemark'),
+    lines: [['ลูกค้า', `<b>${wrEsc(g('inpCustomerName') || '-')}</b> (${wrEsc(g('inpCustomerId') || '-')})`], ['เบอร์โทร', wrEsc(g('inpPhone') || '-')],
+      ['รุ่นรถ / เลขตัวรถ', `<b>${wrEsc(g('inpModel') || '-')}</b> · ${wrEsc(g('inpMachineId') || '-')}`],
+      ['ระยะ / ชม.จริง', `<b>${round ? round.toLocaleString() + ' ชม.' : '0 (ส่งมอบ)'}</b> · ${wrEsc(g('inpActualHours') || '-')} ชม.`]]
+  }, rows);
+};
+
+// ---------- หน้าจ่ายงาน ----------
+function mjPsFillTypes(keepTopic) {
+  const sel = document.getElementById('mjPsType'); if (!sel || !PS.data) return;
+  const cat = keepTopic ? (PS.data.topicCat[keepTopic] || '') : sel.value;
+  sel.innerHTML = '<option value="">— ประเภท —</option>' + PS.data.cats.map(c => `<option value="${wrEsc(c)}">${wrEsc(c)}</option>`).join('');
+  sel.value = PS.data.cats.includes(cat) ? cat : '';
+  mjPsFillTopics(keepTopic);
+}
+function mjPsFillTopics(keep) {
+  const type = document.getElementById('mjPsType').value, sel = document.getElementById('mjPsTopic');
+  const list = PS.data ? PS.data.topics.filter(t => t.category === type) : [];
+  sel.innerHTML = (type ? (list.length ? '<option value="">— เลือกหัวข้อ —</option>' : '<option value="">(ไม่มีหัวข้อ)</option>') : '<option value="">— เลือกประเภทก่อน —</option>') +
+    list.map(t => `<option value="${wrEsc(t.topic)}">${wrEsc(t.topic)}</option>`).join('');
+  sel.disabled = !list.length;
+  sel.value = list.some(t => t.topic === keep) ? keep : '';
+}
+function mjPsOnType() { mjPsFillTopics(''); }
+
+/** เลือกหัวข้อ: savedRows = รายการที่บันทึกไว้ในใบงาน (ตอนแก้ไขงานเดิม) */
+function mjPsSelectTopic(topic, savedRows, byUser) {
+  if (byUser !== false && savedRows === undefined) MJPS.manual = true;
+  MJPS.topic = topic || '';
+  if (PS.data) mjPsFillTypes(MJPS.topic);
+  const live = topic && PS.data ? PS.data.parts.filter(r => r[5] === topic).map(r => r.slice(0, 5)) : [];
+  if (savedRows) {
+    // ใช้รายการจากระบบจัดอะไหล่ (ข้อมูลล่าสุด) ติ๊กตามที่บันทึกไว้ + เก็บรายการที่บันทึกไว้แต่ไม่มีในหัวข้อแล้ว
+    const key = r => String(r[0] || r[1]).toLowerCase();
+    const liveKeys = new Set(live.map(key));
+    MJPS.rows = live.concat(savedRows.filter(r => !liveKeys.has(key(r))));
+    const savedKeys = new Set(savedRows.map(key));
+    MJPS.checked = new Set(MJPS.rows.map((r, i) => savedKeys.has(key(r)) ? i : -1).filter(i => i >= 0));
+  } else {
+    MJPS.rows = live;
+    MJPS.checked = new Set(live.map((_, i) => i));
+  }
+  mjPsRenderList();
+}
+function mjPsRenderList() {
+  const box = document.getElementById('mjPartsList'); if (!box) return;
+  const cnt = document.getElementById('mjPartsCount');
+  if (!MJPS.rows.length) {
+    box.innerHTML = `<div class="col-12 text-muted" style="font-size:.75rem;">${MJPS.topic ? 'หัวข้อนี้ยังไม่มีรายการอะไหล่ — เพิ่มได้ที่ระบบจัดอะไหล่ (ปุ่ม ↗)' : 'ค้นลูกค้า/ใส่รุ่นรถ ระบบจะเสนอหัวข้อให้ หรือเลือก ประเภท → หัวข้อ เอง'}</div>`;
+    cnt.classList.add('d-none'); return;
+  }
+  box.innerHTML = MJPS.rows.map((r, i) => `<div class="col-md-6"><div class="form-check">
+    <input class="form-check-input" type="checkbox" id="mjpcb_${i}" ${MJPS.checked.has(i) ? 'checked' : ''} onchange="mjPsToggle(${i}, this.checked)">
+    <label class="form-check-label" for="mjpcb_${i}">${wrEsc([r[0], r[1]].filter(Boolean).join(' - '))}
+      ${r[3] !== '' && r[3] != null ? `<span class="mp-qty">× ${wrEsc(r[3])}</span>` : ''}${r[4] ? ` <span class="badge bg-primary-subtle text-primary-emphasis border">${wrEsc(r[4])}</span>` : ''}</label></div></div>`).join('');
+  cnt.textContent = `เลือก ${MJPS.checked.size}/${MJPS.rows.length}`; cnt.classList.remove('d-none');
+}
+function mjPsToggle(i, on) { if (on) MJPS.checked.add(i); else MJPS.checked.delete(i); mjPsRenderList(); }
+function mjPsSelectedRows() { return MJPS.rows.filter((_, i) => MJPS.checked.has(i)); }
+
+/** เสนอหัวข้อจากรุ่นรถ + ระยะ (ระยะจากข้อความอาการ หรือ ชม.ซ่อมล่าสุดใน WorkReport) */
+function mjPsAuto(model, lastHour, lastProblem) {
+  const el = document.getElementById('mjPsSuggest');
+  if (!PS.data || !String(model || '').trim()) { if (el) el.innerHTML = ''; return; }
+  const matched = PS.data.topics.map(t => ({ t, m: psScore(t, model, 0) })).filter(x => x.m > 0)
+    .sort((a, b) => b.m - a.m || (a.t.round || 0) - (b.t.round || 0));
+  const probRound = psRoundOf(document.getElementById('mjfProblem').value);
+  let pick = null, why = '';
+  if (probRound) { const x = matched.find(x => x.t.round === probRound); if (x) { pick = x.t; why = 'จากระยะในอาการที่แจ้ง ' + probRound.toLocaleString() + ' ชม.'; } }
+  if (!pick && (Number(lastHour) || psRoundOf(lastProblem))) {
+    const done = Math.max(Number(lastHour) || 0, psRoundOf(lastProblem) || 0);
+    const best = matched.filter(x => x.t.round && x.t.round > done + 25).sort((a, b) => b.m - a.m || a.t.round - b.t.round)[0];
+    if (best) { pick = best.t; why = 'ระยะถัดไปจากประวัติล่าสุด (' + done.toLocaleString() + ' ชม.)'; }
+  }
+  if (pick && !MJPS.manual) mjPsSelectTopic(pick.topic, undefined, false);
+  const chips = matched.filter(x => !pick || x.t.topic !== pick.topic).slice(0, 8)
+    .map(x => `<span class="ps-chip" data-t="${wrEsc(x.t.topic)}" onclick="mjPsSelectTopic(this.dataset.t)">${wrEsc(x.t.topic)}</span>`).join('');
+  if (el) el.innerHTML = (pick && !MJPS.manual ? `<i class="fa-solid fa-wand-magic-sparkles text-success me-1"></i>เลือกให้: <b>${wrEsc(pick.topic)}</b> (${why})${chips ? '<br>หรือ ' : ''}`
+    : matched.length ? '<i class="fa-solid fa-lightbulb text-warning me-1"></i>หัวข้อของรุ่นนี้: ' : `<i class="fa-solid fa-circle-info me-1"></i>ไม่พบหัวข้อของรุ่น ${wrEsc(model)} — เลือกประเภท/หัวข้อเอง`) + chips;
+}
+async function mjPsReload() { try { await psEnsure(true); mjPsFillTypes(MJPS.topic); mjPsAuto(document.getElementById('mjfModel').value); } catch (e) { alert(e.message); } }
+
+function mjPrintParts() {
+  const g = id => ((document.getElementById(id) || {}).value || '').trim();
+  psPrintPickList({
+    title: 'ใบจัดอะไหล่ (งานซ่อม/บริการ)', topic: MJPS.topic, category: MJPS.topic && PS.data ? PS.data.topicCat[MJPS.topic] : '',
+    ref: g('mjfJobId') || 'งานใหม่', remark: g('mjfProblem'),
+    lines: [['ลูกค้า', `<b>${wrEsc(g('mjfCustomer') || '-')}</b>`], ['เบอร์โทร', wrEsc(g('mjfPhone') || '-')],
+      ['รุ่นรถ / รหัส', `<b>${wrEsc(g('mjfModel') || '-')}</b> · ${wrEsc(g('mjfMachine') || '-')}`], ['ช่าง', wrEsc(maintTeamSel.join(', ') || '-')]]
+  }, mjPsSelectedRows().map(r => ({ no: r[0], name: r[1], price: r[2], qty: r[3], place: r[4] })));
+}
+function mjJobParts(j) { try { const a = JSON.parse(j.parts_list || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function mjPrintJobParts(jobId) {
+  const j = rawMaintJobs.find(x => x.job_id === jobId); if (!j) return;
+  psPrintPickList({
+    title: 'ใบจัดอะไหล่ (งานซ่อม/บริการ)', topic: j.parts_topic, category: PS.data && j.parts_topic ? PS.data.topicCat[j.parts_topic] : '', ref: j.job_id, remark: j.problem,
+    lines: [['ลูกค้า', `<b>${wrEsc(j.customer || '-')}</b>`], ['เบอร์โทร', wrEsc(j.phone || '-')],
+      ['รุ่นรถ / รหัส', `<b>${wrEsc(j.model || '-')}</b> · ${wrEsc(j.machine_id || '-')}`], ['ช่าง', wrEsc(mjTeamText(j) || '-')]]
+  }, mjJobParts(j).map(r => ({ no: r[0], name: r[1], price: r[2], qty: r[3], place: r[4] })));
+}
+function mjPartsTableHtml(rows) {
+  return `<table class="table table-sm table-bordered small mb-0"><thead class="table-light"><tr><th>รหัส</th><th>รายการ</th><th class="text-center">จำนวน</th><th class="text-center">Place</th></tr></thead><tbody>${
+    rows.map(r => `<tr><td class="text-nowrap">${wrEsc(r[0])}</td><td>${wrEsc(r[1])}</td><td class="text-center fw-bold">${wrEsc(r[3] === '' || r[3] == null ? '-' : r[3])}</td><td class="text-center fw-bold">${wrEsc(r[4] || '-')}</td></tr>`).join('')}</tbody></table>`;
+}
+
+(function r16Init() {
+  // เปิดหน้าจ่ายงาน: ล้าง/โหลดรายการที่บันทึกไว้
+  const _open = openMaintAssignModal;
+  openMaintAssignModal = async function (jobId) {
+    MJPS.topic = ''; MJPS.rows = []; MJPS.checked = new Set(); MJPS.manual = false; MJPS.open = true;
+    document.getElementById('mjPsSuggest').innerHTML = '';
+    mjPsRenderList();
+    const out = _open.apply(this, arguments);
+    try { await psEnsure(); } catch (e) { document.getElementById('mjPsSuggest').innerHTML = `<span class="text-danger">${wrEsc(e.message)}</span>`; }
+    const j = jobId ? rawMaintJobs.find(x => x.job_id === jobId) : null;
+    const saved = j ? mjJobParts(j) : [];
+    if (j && (j.parts_topic || saved.length)) { MJPS.manual = true; mjPsSelectTopic(j.parts_topic || '', saved); }
+    else { mjPsFillTypes(''); if (j && j.model) mjPsAuto(j.model); }
+    return out;
+  };
+  document.getElementById('maintAssignModal').addEventListener('hidden.bs.modal', () => { MJPS.open = false; });
+  document.getElementById('mjfModel').addEventListener('change', e => mjPsAuto(e.target.value));
+  document.getElementById('mjfProblem').addEventListener('change', () => mjPsAuto(document.getElementById('mjfModel').value));
+
+  // เลือกลูกค้าจาก WorkReport → เสนอหัวข้อจากรุ่น + ชม.ซ่อมล่าสุด
+  const _fillWr = mjFillFromWr;
+  mjFillFromWr = function (r) { _fillWr(r); MJPS.manual = false; psEnsure().then(() => mjPsAuto(r[WRI.m], r[WRI.lh], r[WRI.lp])).catch(() => {}); };
+  const _fillPm = mjFillFromPm;
+  mjFillFromPm = function (m) { _fillPm(m); MJPS.manual = false; psEnsure().then(() => mjPsAuto(m.model)).catch(() => {}); };
+
+  // ส่งรายการไปกับการบันทึกงาน
+  const _post = postJson;
+  postJson = function (p) {
+    if (p && p.action === 'saveMaintenanceJob' && MJPS.open) {
+      const rows = mjPsSelectedRows();
+      p = Object.assign({}, p, { parts_topic: rows.length ? MJPS.topic : '', parts_list: rows.length ? JSON.stringify(rows) : '' });
+    }
+    return _post(p);
+  };
+
+  // รายละเอียดงาน: แสดงรายการ + ปุ่มพิมพ์ใบจัด
+  const _detail = showMaintDetail;
+  showMaintDetail = function (jobId) {
+    _detail(jobId);
+    const j = rawMaintJobs.find(x => x.job_id === jobId); const rows = j ? mjJobParts(j) : [];
+    if (!rows.length) return;
+    const body = document.getElementById('mjdBody'), col = body && body.querySelector('.col-lg-7');
+    if (col) col.insertAdjacentHTML('beforeend', `<h6 class="fw-bold small mt-3"><i class="fa-solid fa-boxes-packing text-danger me-1"></i>รายการจัดอะไหล่${j.parts_topic ? ' · ' + wrEsc(j.parts_topic) : ''}</h6>${mjPartsTableHtml(rows)}`);
+    const foot = document.getElementById('mjdFooter');
+    if (foot) foot.insertAdjacentHTML('afterbegin', `<button class="btn btn-sm btn-outline-dark" onclick="mjPrintJobParts('${mjAttr(j.job_id)}')"><i class="fa-solid fa-boxes-packing me-1"></i>พิมพ์ใบจัดอะไหล่</button>`);
+  };
+
+  // ใบงานซ่อม (พิมพ์/PDF): เพิ่มตารางรายการจัดอะไหล่
+  const _sheet = buildMaintJobSheet;
+  buildMaintJobSheet = function (j) {
+    let html = _sheet.apply(this, arguments);
+    const rows = mjJobParts(j); if (!rows.length) return html;
+    const t = `<div class="mjp-sec">รายการจัดอะไหล่${j.parts_topic ? ' · ' + wrEsc(j.parts_topic) : ''}</div><table class="mjp-t"><tr><td class="k">รหัส</td><td class="k">รายการ</td><td class="k">จำนวน</td><td class="k">Place</td></tr>${
+      rows.map(r => `<tr><td>${wrEsc(r[0])}</td><td>${wrEsc(r[1])}</td><td>${wrEsc(r[3] === '' || r[3] == null ? '-' : r[3])}</td><td>${wrEsc(r[4] || '-')}</td></tr>`).join('')}</table>`;
+    return html.replace('<div class="mjp-sec">ผลการซ่อม</div>', t + '<div class="mjp-sec">ผลการซ่อม</div>');
+  };
+
+  // ปิดงาน: เติม "อะไหล่ที่ใช้" จากรายการจัด (แก้ได้)
+  const _step = openMaintStepModal;
+  openMaintStepModal = function (jobId, step) {
+    _step.apply(this, arguments);
+    const j = rawMaintJobs.find(x => x.job_id === jobId); if (!j || step !== 'close') return;
+    const rows = mjJobParts(j), f = document.getElementById('mjsParts');
+    if (rows.length && f && !f.value.trim()) f.value = rows.map(r => r[1] + (r[3] !== '' && r[3] != null ? ' x' + r[3] : '')).join(', ');
+  };
+})();
+
+</script>
+<script>
+// ==========================================================================
+// ✅ r17: ตรวจ PM รายคัน — ดูง่ายว่ารายไหนยังไม่ทำรอบไหน / ค้างคูปอง / อะไหล่ค้าง
+// ใช้ข้อมูลชุดเดียวกับ PM Matrix (service_report + pm_log)
+// ==========================================================================
+const PMC_COUPON = 4000;   // มูลค่าคูปองต่อรอบ (ประมาณการ)
+let pmcFilter = 'missing';
+let pmcRows = [];
+const PMC_FILTERS = [
+  ['missing', 'ยังไม่ทำ PM', 'ข้ามรอบ + เลยกำหนด'], ['skipped', 'ข้ามรอบ'], ['overdue', 'เลยกำหนด'], ['due', 'ใกล้ถึงรอบ'],
+  ['coupon', 'ค้างคูปอง'], ['parts', 'อะไหล่ค้าง'], ['problem', 'มีเรื่องต้องตามทั้งหมด'], ['ok', 'ครบเรียบร้อย'], ['all', 'ทุกคัน']
+];
+const PMC_KEYS = {
+  missing: ['skipped', 'overdue'], skipped: ['skipped'], overdue: ['overdue'], due: ['due'],
+  coupon: ['coupon'], parts: ['parts'], problem: ['skipped', 'overdue', 'due', 'coupon', 'parts']
+};
+const PMC_LABEL = { done: 'ทำแล้ว', coupon: 'ทำแล้ว ยังไม่ได้คูปอง', parts: 'ทำแล้ว อะไหล่ค้าง', skipped: 'ข้ามรอบ (ไม่ได้ทำ)', overdue: 'เลยกำหนด ยังไม่ทำ', due: 'ใกล้ถึงรอบ', pending: 'รอรอบ' };
+const PMC_SYM = { done: '✓', coupon: '฿', parts: '📦', skipped: '✗', overdue: '!', due: '•', pending: '' };
+
+function pmcState(item, r) {
+  const st = getMatrixRoundState(item, r), s = st.rdInfo.status;
+  if (s === 'done') return st.partsPending ? 'parts' : st.couponPending ? 'coupon' : 'done';
+  return s;
+}
+function pmcBuild() {
+  const data = (rawMatrixData && rawMatrixData.length) ? rawMatrixData : buildPMMatrixFromDashboard(rawDashboardData);
+  pmcRows = data.map(item => {
+    const states = {}, by = { done: [], coupon: [], parts: [], skipped: [], overdue: [], due: [], pending: [] };
+    PM_ROUNDS.forEach(r => { const k = pmcState(item, r); states[r] = k; (by[k] || by.pending).push(r); });
+    const missing = by.skipped.length + by.overdue.length;
+    return { item, states, by, missing, money: (missing + by.coupon.length) * PMC_COUPON };
+  });
+}
+function pmcMatch(row, f, round) {
+  if (f === 'all') return true;
+  const states = round ? [row.states[round]] : Object.values(row.states);
+  if (f === 'ok') return round ? states[0] === 'done' : !states.some(k => PMC_KEYS.problem.includes(k));
+  return states.some(k => (PMC_KEYS[f] || []).includes(k));
+}
+
+async function loadPmCheck() {
+  const body = document.getElementById('pmcBody');
+  if (!(dashboardLoaded && historyLoaded)) {
+    if (body) body.innerHTML = '<tr><td colspan="5" class="ov-empty"><i class="fa-solid fa-spinner fa-spin me-1"></i>กำลังโหลดข้อมูล...</td></tr>';
+    try { await loadAllData(); } catch (e) { if (body) body.innerHTML = `<tr><td colspan="5" class="text-danger">${wrEsc(e.message)}</td></tr>`; return; }
+  }
+  pmcBuild();
+  pmcInitControls();
+  renderPmCheck();
+}
+function pmcInitControls() {
+  const rs = document.getElementById('pmcRound');
+  if (rs && rs.options.length <= 1) rs.insertAdjacentHTML('beforeend', PM_ROUNDS.map(r => `<option value="${r}">รอบ ${r.toLocaleString()} ชม.</option>`).join(''));
+  const ms = document.getElementById('pmcModel');
+  if (ms) {
+    const cur = ms.value;
+    const models = [...new Set(pmcRows.map(r => String(r.item.model || '').trim()).filter(m => m && m !== '-'))].sort();
+    ms.innerHTML = '<option value="">ทุกรุ่น</option>' + models.map(m => `<option value="${wrEsc(m)}">${wrEsc(m)}</option>`).join('');
+    ms.value = models.includes(cur) ? cur : '';
+  }
+}
+function setPmcFilter(f) { pmcFilter = f; renderPmCheck(); }
+
+function pmcFiltered() {
+  const round = Number(document.getElementById('pmcRound').value) || 0;
+  const model = document.getElementById('pmcModel').value;
+  const q = wrNorm(document.getElementById('pmcSearch').value), qd = wrDigits(document.getElementById('pmcSearch').value);
+  return pmcRows.filter(r => pmcMatch(r, pmcFilter, round) && (!model || r.item.model === model) &&
+    (!q || wrNorm([r.item.machineId, r.item.customer, r.item.customerId, r.item.model].join(' ')).includes(q) || (qd.length >= 4 && wrDigits(r.item.phone).includes(qd))))
+    .sort((a, b) => b.missing - a.missing || b.money - a.money || (b.item.currentHours || 0) - (a.item.currentHours || 0));
+}
+
+function renderPmCheck() {
+  if (!pmcRows.length && rawDashboardData && rawDashboardData.length) pmcBuild();
+  const round = Number(document.getElementById('pmcRound').value) || 0;
+  // KPI (ทั้งกองรถ ไม่ขึ้นกับตัวกรอง)
+  const sum = k => pmcRows.reduce((s, r) => s + r.by[k].length, 0);
+  const cars = k => pmcRows.filter(r => r.by[k].length).length;
+  const missCars = pmcRows.filter(r => r.missing).length;
+  const kpi = (f, color, icon, label, val, sub) => `<div class="col-6 col-md-4 col-xl-2 pmc-kpi"><div class="ov-kpi ${pmcFilter === f ? 'active' : ''}" style="--kc:${color}" onclick="setPmcFilter('${f}')">
+    <div class="ov-kpi-label"><i class="fa-solid ${icon}"></i>${label}</div><div class="ov-kpi-val" style="color:${color}">${val}</div><div class="small text-muted">${sub}</div></div></div>`;
+  document.getElementById('pmcKpis').innerHTML =
+    kpi('missing', '#dc3545', 'fa-triangle-exclamation', 'คันที่ยังไม่ทำ PM บางรอบ', missCars.toLocaleString() + ' คัน', `${(sum('skipped') + sum('overdue')).toLocaleString()} รอบ ≈ ฿${((sum('skipped') + sum('overdue')) * PMC_COUPON).toLocaleString()}`) +
+    kpi('skipped', '#b02a37', 'fa-forward', 'ข้ามรอบ (ไม่ได้ทำ)', sum('skipped').toLocaleString() + ' รอบ', `${cars('skipped')} คัน · มีรอบหลังทำแล้ว`) +
+    kpi('overdue', '#fd7e14', 'fa-clock', 'เลยกำหนด ยังไม่ทำ', sum('overdue').toLocaleString() + ' รอบ', `${cars('overdue')} คัน · ยังตามทำได้`) +
+    kpi('due', '#ffc107', 'fa-bell', 'ใกล้ถึงรอบ (≤50 ชม.)', sum('due').toLocaleString() + ' รอบ', `${cars('due')} คัน`) +
+    kpi('coupon', '#0d6efd', 'fa-ticket', 'ทำแล้ว ยังไม่ได้คูปอง', sum('coupon').toLocaleString() + ' รอบ', `≈ ฿${(sum('coupon') * PMC_COUPON).toLocaleString()} ยังเบิกได้`) +
+    kpi('parts', '#6f42c1', 'fa-box-open', 'ทำแล้ว อะไหล่ค้าง', sum('parts').toLocaleString() + ' รอบ', `${cars('parts')} คัน`);
+  document.getElementById('pmcFilterBtns').innerHTML = PMC_FILTERS.map(([f, label, tip]) =>
+    `<button type="button" class="btn ${pmcFilter === f ? 'btn-danger' : 'btn-outline-secondary'}" title="${tip || ''}" onclick="setPmcFilter('${f}')">${label}</button>`).join('');
+
+  const list = pmcFiltered();
+  document.getElementById('pmcCount').textContent = `แสดง ${list.length.toLocaleString()} จาก ${pmcRows.length.toLocaleString()} คัน`;
+  const body = document.getElementById('pmcBody');
+  if (!list.length) { body.innerHTML = '<tr><td colspan="5" class="ov-empty"><i class="fa-solid fa-circle-check text-success me-1"></i>ไม่มีคันที่ตรงเงื่อนไข</td></tr>'; return; }
+  body.innerHTML = list.slice(0, 400).map(r => {
+    const m = r.item, mid = wrEsc(m.machineId).replace(/'/g, '&#39;');
+    const chips = PM_ROUNDS.map(rd => {
+      const k = r.states[rd];
+      const act = ['skipped', 'overdue', 'due'].includes(k) ? `onclick="pmcOpenForm('${mid}', ${rd})"` : (['done', 'coupon', 'parts'].includes(k) ? `onclick="showWorkflowModal('${mid}', ${rd})"` : '');
+      return `<span class="pmc-chip ${k} ${act ? 'act' : ''} ${round === rd ? 'sel' : ''}" title="${rd} ชม. · ${PMC_LABEL[k]}" ${act}>${PMC_SYM[k] ? PMC_SYM[k] + ' ' : ''}${rd >= 1000 ? (rd / 1000) + 'k' : rd}</span>`;
+    }).join('');
+    const todo = [];
+    if (r.by.skipped.length) todo.push(`ข้ามรอบ: <b>${r.by.skipped.join(', ')}</b> ชม.`);
+    if (r.by.overdue.length) todo.push(`เลยกำหนด ยังไม่ทำ: <b>${r.by.overdue.join(', ')}</b> ชม.`);
+    if (r.by.coupon.length) todo.push(`<span class="text-primary">ค้างคูปอง: ${r.by.coupon.join(', ')} ชม.</span>`);
+    if (r.by.parts.length) todo.push(`<span style="color:#6f42c1">อะไหล่ค้าง: ${r.by.parts.join(', ')} ชม.</span>`);
+    if (r.by.due.length) todo.push(`<span class="text-muted">ใกล้ถึง: ${r.by.due.join(', ')} ชม.</span>`);
+    return `<tr>
+      <td><b>${wrEsc(m.machineId)}</b> <span class="text-muted">${wrEsc(m.model)}</span><div class="small">${wrEsc(m.customer)}${m.phone && m.phone !== '-' ? ' · ' + wrEsc(m.phone) : ''}</div></td>
+      <td class="text-center"><b>${Number(m.currentHours || 0).toLocaleString()}</b><div class="small text-muted">PM ล่าสุด ${Number(m.lastPm || 0).toLocaleString()}</div></td>
+      <td style="min-width:330px">${chips}</td>
+      <td class="pmc-todo">${todo.length ? todo.join('<br>') : '<span class="text-success"><i class="fa-solid fa-circle-check me-1"></i>ครบเรียบร้อย</span>'}</td>
+      <td class="text-end">${r.money ? '<b class="text-danger">฿' + r.money.toLocaleString() + '</b>' : '-'}</td></tr>`;
+  }).join('') + (list.length > 400 ? `<tr><td colspan="5" class="text-center small text-muted">แสดง 400 คันแรก — ใช้ตัวกรองหรือค้นหาเพื่อดูเพิ่ม</td></tr>` : '');
+}
+
+/** เปิดฟอร์มบันทึก PM ของเครื่องนี้ ตั้งรอบให้ตามที่กด */
+function pmcOpenForm(machineId, round) {
+  if (isReadOnlyRole()) return alert('สิทธิ์ช่างดูข้อมูลได้อย่างเดียว');
+  const d = (rawDashboardData || []).find(x => String(x.machineId).trim() === String(machineId).trim());
+  if (!d) return;
+  const btn = document.querySelector('#mainTabs [data-bs-target="#tab-dashboard"]');
+  if (btn) btn.click();
+  setTimeout(() => {
+    pmFillFromPmMachine(d, null);
+    setPmRound(round);
+    const card = document.getElementById('pmCustCard');
+    if (card) card.insertAdjacentHTML('afterbegin', `<div class="alert alert-warning py-2 small mb-2"><i class="fa-solid fa-pen-to-square me-1"></i>บันทึก PM ย้อนหลัง รอบ <b>${round.toLocaleString()} ชม.</b> ของ ${wrEsc(machineId)} — แก้ "ชั่วโมงจริง" ให้ตรงกับตอนที่ทำรอบนี้</div>`);
+    const sec = document.getElementById('formSection'); if (sec) sec.scrollIntoView({ behavior: 'smooth' });
+  }, 350);
+}
+
+function pmcExportRows() {
+  const round = Number(document.getElementById('pmcRound').value) || 0;
+  const keys = pmcFilter === 'all' || pmcFilter === 'ok' ? PMC_KEYS.problem : PMC_KEYS[pmcFilter];
+  const out = [];
+  pmcFiltered().forEach(r => PM_ROUNDS.forEach(rd => {
+    const k = r.states[rd];
+    if (round && rd !== round) return;
+    if (!keys.includes(k)) return;
+    out.push({ 'เลขเครื่อง': r.item.machineId, 'รุ่น': r.item.model, 'ลูกค้า': r.item.customer, 'รหัสลูกค้า': r.item.customerId, 'เบอร์': r.item.phone,
+      'ชม.ปัจจุบัน': r.item.currentHours, 'PM ล่าสุด': r.item.lastPm, 'รอบ (ชม.)': rd, 'สถานะ': PMC_LABEL[k],
+      'คูปอง (ประมาณ)': ['skipped', 'overdue', 'coupon'].includes(k) ? PMC_COUPON : '' });
+  }));
+  return out;
+}
+function exportPmCheck() {
+  const rows = pmcExportRows();
+  if (!rows.length) return alert('ไม่มีรายการตามตัวกรองนี้');
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'PM ที่ต้องตาม');
+  XLSX.writeFile(wb, `ตรวจPMรายคัน_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+function printPmCheck() {
+  const rows = pmcExportRows();
+  if (!rows.length) return alert('ไม่มีรายการตามตัวกรองนี้');
+  const w = window.open('', '_blank', 'width=1100,height=900');
+  if (!w) return alert('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองใหม่');
+  const f = (PMC_FILTERS.find(x => x[0] === pmcFilter) || [])[1] || '';
+  const cols = Object.keys(rows[0]);
+  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8"><title>ตรวจ PM รายคัน</title><style>
+    @page { size:A4 landscape; margin:10mm; } body { font-family:Tahoma,Arial,sans-serif; font-size:11px; }
+    table { border-collapse:collapse; width:100%; } th, td { border:1px solid #999; padding:3px 5px; } th { background:#eee; } h2 { margin:0 0 6px; font-size:16px; }
+  </style></head><bo${'dy'}><h2>ตรวจ PM รายคัน — ${wrEsc(f)}${document.getElementById('pmcRound').value ? ' · รอบ ' + document.getElementById('pmcRound').value + ' ชม.' : ''}</h2>
+  <div style="margin-bottom:6px">พิมพ์ ${new Date().toLocaleString('th-TH')} · ${rows.length} รายการ</div>
+  <table><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>${rows.map(r => `<tr>${cols.map(c => `<td>${wrEsc(r[c])}</td>`).join('')}</tr>`).join('')}</table></bo${'dy'}></html>`);
+  w.document.close(); w.focus(); setTimeout(() => { try { w.print(); } catch (e) {} }, 500);
+}
+
+(function r17Init() {
+  const _re = reapplyAllFilters;
+  reapplyAllFilters = function () {
+    const out = _re.apply(this, arguments);
+    try {
+      pmcBuild();
+      const n = pmcRows.filter(r => r.missing).length;
+      const b = document.getElementById('pmcNavBadge'); if (b) { b.textContent = n; b.classList.toggle('d-none', !n); }
+      const pane = document.getElementById('tab-pmcheck');
+      if (pane && pane.classList.contains('active')) { pmcInitControls(); renderPmCheck(); }
+    } catch (e) { console.error(e); }
+    return out;
+  };
+})();
+
+</script>
+<script>
+// ==========================================================================
+// 🧹 r18: รวมรายงานหัวหน้างานเข้ากับ "ติดตามงาน PM" — 1 เรื่อง อยู่หน้าเดียว
+//   PM ค้าง/ข้ามรอบ/ค้างคูปอง/อะไหล่ค้าง → ติดตามงาน PM (รถขุด)
+//   เงินคืนจาก Yanmar → เงินคืนคูปอง Yanmar · งานซ่อมค้าง → ภาพรวมงานบริการ (รถแทรกเตอร์)
+// ==========================================================================
+canSeeReport = function () { return false; };                 // ปิดแท็บรายงานหัวหน้างานเดิม
+goToMatrix = function () {                                       // การ์ด "เกินกำหนด PM" ในภาพรวม → หน้าติดตามงาน PM
+  pmcFilter = 'missing';
+  const b = document.querySelector('#mainTabs [data-bs-target="#tab-pmcheck"]'); if (b) b.click();
+};
+
+PMC_FILTERS.splice(0, PMC_FILTERS.length,
+  ['missing', 'ยังไม่ทำ'], ['skipped', 'ข้ามรอบ'], ['overdue', 'เลยกำหนด'], ['due', 'ใกล้ถึงรอบ'],
+  ['coupon', 'ค้างคูปอง'], ['parts', 'อะไหล่ค้าง'], ['ok', 'ครบ'], ['all', 'ทุกคัน']);
+
+const PMC_AGE_LIMIT = { coupon: 14, parts: 7 };   // ค้างเกินกี่วันถึงขึ้นตัวแดง
+function pmcDays(d) {
+  const t = d ? new Date(String(d).replace(' ', 'T')) : null;
+  return t && !isNaN(t) ? Math.max(0, Math.floor((Date.now() - t.getTime()) / 86400000)) : null;
+}
+// เพิ่ม "ค้างกี่วัน" ให้รอบที่ค้างคูปอง/อะไหล่ (นับจากวันที่ทำ PM รอบนั้น)
+const _pmcBuild = pmcBuild;
+pmcBuild = function () {
+  _pmcBuild();
+  pmcRows.forEach(r => {
+    r.age = {};
+    ['coupon', 'parts'].forEach(k => r.by[k].forEach(rd => {
+      const st = getMatrixRoundState(r.item, rd), src = st.source || {};
+      r.age[rd] = pmcDays(src.serviceDate && src.serviceDate !== '-' ? src.serviceDate : (src.contractDate || src.updatedAt));
+    }));
+  });
+};
+
+renderPmCheck = function () {
+  if (!pmcRows.length && rawDashboardData && rawDashboardData.length) pmcBuild();
+  const round = Number(document.getElementById('pmcRound').value) || 0;
+  const sum = k => pmcRows.reduce((s, r) => s + r.by[k].length, 0);
+  const cars = k => pmcRows.filter(r => r.by[k].length).length;
+  const miss = sum('skipped') + sum('overdue');
+  const kpi = (f, color, label, val, sub) => `<div class="col-6 col-md pmc-kpi"><div class="ov-kpi ${pmcFilter === f ? 'active' : ''}" style="--kc:${color}" onclick="setPmcFilter('${f}')">
+    <div class="ov-kpi-label">${label}</div><div class="ov-kpi-val" style="color:${color}">${val}</div><div class="small text-muted">${sub}</div></div></div>`;
+  document.getElementById('pmcKpis').innerHTML =
+    kpi('missing', '#dc3545', 'ยังไม่ทำ PM', pmcRows.filter(r => r.missing).length + ' คัน', `${miss} รอบ · ฿${(miss * PMC_COUPON).toLocaleString()}`) +
+    kpi('due', '#e0a800', 'ใกล้ถึงรอบ', cars('due') + ' คัน', '≤ 50 ชม.') +
+    kpi('coupon', '#0d6efd', 'ค้างคูปอง', sum('coupon') + ' รอบ', `฿${(sum('coupon') * PMC_COUPON).toLocaleString()}`) +
+    kpi('parts', '#6f42c1', 'อะไหล่ค้าง', sum('parts') + ' รอบ', cars('parts') + ' คัน') +
+    kpi('ok', '#198754', 'ครบทุกรอบ', pmcRows.filter(r => !r.missing && !r.by.coupon.length && !r.by.parts.length && !r.by.due.length).length + ' คัน', `จาก ${pmcRows.length} คัน`);
+  document.getElementById('pmcFilterBtns').innerHTML = PMC_FILTERS.map(([f, label]) =>
+    `<button type="button" class="btn ${pmcFilter === f ? 'btn-danger' : 'btn-outline-secondary'}" onclick="setPmcFilter('${f}')">${label}</button>`).join('');
+
+  const list = pmcFiltered();
+  document.getElementById('pmcCount').textContent = `${list.length} / ${pmcRows.length} คัน`;
+  const body = document.getElementById('pmcBody');
+  if (!list.length) { body.innerHTML = '<tr><td colspan="5" class="ov-empty"><i class="fa-solid fa-circle-check text-success me-1"></i>ไม่มีรายการ</td></tr>'; return; }
+  const ageTxt = (r, rd, k) => {
+    const d = r.age && r.age[rd];
+    return rd + (d != null ? ` <span class="${d > PMC_AGE_LIMIT[k] ? 'text-danger fw-bold' : 'text-muted'}">(${d} วัน)</span>` : '');
+  };
+  body.innerHTML = list.slice(0, 400).map(r => {
+    const m = r.item, mid = wrEsc(m.machineId).replace(/'/g, '&#39;');
+    const lastShow = Math.max(...PM_ROUNDS.filter(rd => r.states[rd] !== 'pending'), PM_ROUNDS[0]);
+    const chips = PM_ROUNDS.filter(rd => rd <= lastShow || rd === round).map(rd => {
+      const k = r.states[rd];
+      const act = ['skipped', 'overdue', 'due'].includes(k) ? `onclick="pmcOpenForm('${mid}', ${rd})"` : (['done', 'coupon', 'parts'].includes(k) ? `onclick="showWorkflowModal('${mid}', ${rd})"` : '');
+      return `<span class="pmc-chip ${k} ${act ? 'act' : ''} ${round === rd ? 'sel' : ''}" title="${rd} ชม. · ${PMC_LABEL[k]}" ${act}>${PMC_SYM[k] ? PMC_SYM[k] + ' ' : ''}${rd >= 1000 ? (rd / 1000) + 'k' : rd}</span>`;
+    }).join('');
+    const todo = [];
+    if (r.missing) todo.push(`<b class="text-danger">ยังไม่ทำ ${r.by.skipped.concat(r.by.overdue).sort((a, b) => a - b).join(', ')}</b>`);
+    if (r.by.coupon.length) todo.push(`<span class="text-primary">ค้างคูปอง ${r.by.coupon.map(rd => ageTxt(r, rd, 'coupon')).join(', ')}</span>`);
+    if (r.by.parts.length) todo.push(`<span style="color:#6f42c1">อะไหล่ค้าง ${r.by.parts.map(rd => ageTxt(r, rd, 'parts')).join(', ')}</span>`);
+    if (r.by.due.length) todo.push(`<span class="text-muted">ใกล้ถึง ${r.by.due.join(', ')}</span>`);
+    return `<tr>
+      <td><b>${wrEsc(m.machineId)}</b> <span class="text-muted">${wrEsc(m.model)}</span><div class="small">${wrEsc(m.customer)}${m.phone && m.phone !== '-' ? ' · ' + wrEsc(m.phone) : ''}</div></td>
+      <td class="text-center"><b>${Number(m.currentHours || 0).toLocaleString()}</b></td>
+      <td>${chips}</td>
+      <td class="pmc-todo">${todo.length ? todo.join('<br>') : '<span class="text-success">✓ ครบ</span>'}</td>
+      <td class="text-end">${r.money ? '<b class="text-danger">฿' + r.money.toLocaleString() + '</b>' : '-'}</td></tr>`;
+  }).join('') + (list.length > 400 ? '<tr><td colspan="5" class="text-center small text-muted">แสดง 400 คันแรก</td></tr>' : '');
+};
+
+// ภาพรวมงานบริการ (รถแทรกเตอร์): เพิ่ม "ค้างกี่วัน" ในรายการงานที่ต้องจัดการ
+renderMaintUrgent = function () {
+  const el = document.getElementById('mjUrgentList'); if (!el) return;
+  const upd = document.getElementById('mjOvUpdated');
+  if (upd) upd.innerHTML = '<i class="fa-regular fa-clock me-1"></i>อัปเดต ' + new Date().toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+  const rank = j => mjIsOverdue(j) ? 0 : j.status === 'pending' ? 1 : j.status === 'declined' ? 2 : j.status === 'assigned' ? 3 : 4;
+  const age = j => pmcDays(j.status === 'in_progress' ? (j.started_at || j.assigned_at) : j.status === 'accepted' ? (j.accepted_at || j.assigned_at) : j.assigned_at);
+  const open = rawMaintJobs.filter(j => ['pending', 'assigned', 'accepted', 'in_progress', 'declined'].includes(j.status))
+    .sort((a, b) => rank(a) - rank(b) || (age(b) || 0) - (age(a) || 0));
+  if (!open.length) { el.innerHTML = '<div class="ov-empty"><i class="fa-solid fa-circle-check text-success me-1"></i>ไม่มีงานค้าง</div>'; return; }
+  el.innerHTML = open.slice(0, 10).map(j => {
+    const st = MJ_STATUS[j.status] || { label: j.status, color: '#6c757d' };
+    const d = age(j);
+    return `<div class="mj-urgent-row" onclick="showMaintDetail('${mjAttr(j.job_id)}')">
+      <span class="mj-badge" style="--mc:${st.color}">${st.label}</span>
+      <div class="u-main"><div><b>${mjText(j.machine_id)}</b> · ${mjText(j.customer) || '-'}</div>
+      <div class="small text-muted">${mjText(j.problem || j.job_type || '-')}${mjTeamText(j) ? ' · ' + mjText(mjTeamText(j)) : ''}</div></div>
+      <div class="text-end small text-nowrap">${d != null ? `<b class="${d > 3 || mjIsOverdue(j) ? 'text-danger' : ''}">${d} วัน</b>` : ''}${mjIsOverdue(j) ? '<br><span class="badge bg-danger">เลยกำหนด</span>' : ''}</div></div>`;
+  }).join('') + (open.length > 10 ? `<div class="text-center small mt-2"><a href="#" onclick="event.preventDefault();goToMaint('open')">ดูทั้งหมด ${open.length} งาน</a></div>` : '');
+};
 
 </script>
 </body>
