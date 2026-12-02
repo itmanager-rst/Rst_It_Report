@@ -18,6 +18,10 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>RST The SIM — ทะเบียนซิมและค่าใช้จ่าย</title>
+  <meta name="theme-color" content="#A8361F">
+  <link rel="manifest" href="./manifest.json">
+  <link id="favicon" rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
@@ -851,6 +855,7 @@ dialog::backdrop { background: rgba(10, 20, 20, .45); }
       <div class="sidebar-foot">
         <span id="sourceBadge" class="source-badge"></span>
         <span id="syncInfo" class="sync-info"></span>
+        <span id="notifyInfo" class="sync-info"></span>
         <button id="btnRefresh" class="btn btn-ghost btn-sm" type="button">โหลดข้อมูลใหม่</button>
         <label class="field compact">
           <span>ชื่อผู้บันทึก</span>
@@ -1259,6 +1264,7 @@ const SETTINGS = {
   RENEW_NOTICE_DAYS: 30,   // รายปี: เตือนก่อนครบปีกี่วัน
   RENEW_GRACE_DAYS: 30,    // รายปี: หลังครบปีแสดง "ต้องซื้อซิมใหม่" กี่วัน แล้วจึงเป็น "ไม่ได้ใช้งาน"
   INACTIVE_DAYS: 365,      // ไม่มีการเติมเงิน/ใช้งานเกินกี่วัน = ไม่ได้ใช้งาน
+  AUTO_SYNC_MS: 60000,     // เช็กข้อมูลใหม่เบื้องหลังทุกกี่มิลลิวินาที (0 = ปิด)
   HISTORY_PAGE: 200,
   ALERT_PAGE: 24,
 };
@@ -1897,7 +1903,7 @@ function updateChrome() {
   const badge = $("#sourceBadge");
   badge.textContent = CONN_TEXT[state.conn];
   badge.className = `source-badge conn-${state.conn}`;
-  badge.title = IS_MOCK ? "ยังไม่ได้ใส่ GAS_WEB_APP_URL ใน app.js หรือเปิดด้วย ?mock=1" : "Server: " + GAS_WEB_APP_URL;
+  badge.title = IS_MOCK ? "ยังไม่ได้ใส่ GAS_WEB_APP_URL ใน index.html หรือเปิดด้วย ?mock=1" : "Server: " + GAS_WEB_APP_URL;
   $("#syncInfo").textContent = state.lastSync
     ? `อัปเดตล่าสุด ${state.lastSync.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.`
     : "";
@@ -1907,6 +1913,8 @@ function updateChrome() {
   const alertEl = $("#navCountAlerts");
   alertEl.textContent = nAlerts;
   alertEl.hidden = !nAlerts;
+  if (state.loaded) updateBadges(nAlerts);
+  updateNotifyInfo();
 }
 
 function setLoading(on) {
@@ -1914,29 +1922,262 @@ function setLoading(on) {
   $("#btnRefresh").disabled = on;
 }
 
-async function loadAll() {
-  setLoading(true);
-  if (!IS_MOCK && !state.loaded) { state.conn = "connecting"; updateChrome(); }
+/**
+ * โหลดข้อมูลทั้งหมด
+ *   silent: true = เช็กเบื้องหลัง ไม่แสดงแถบโหลด/ข้อความ error และวาดหน้าจอใหม่เฉพาะเมื่อข้อมูลเปลี่ยน
+ *           ถ้าผู้ใช้กำลังพิมพ์ เปิดหน้าต่างแก้ไข หรือแท็บถูกซ่อนอยู่ จะเลื่อนการวาดหน้าจอไว้ก่อน
+ */
+async function loadAll({ silent = false } = {}) {
+  if (state.loading) {
+    if (silent) return;
+    await state.loading;
+  }
+  let finish;
+  state.loading = new Promise((r) => { finish = r; });
+  if (!silent) setLoading(true);
+  if (!IS_MOCK && !state.loaded && !silent) { state.conn = "connecting"; updateChrome(); }
   try {
     const data = await api.load();
-    state.sims = Array.isArray(data.sims) ? data.sims : [];
-    state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
+    const sims = Array.isArray(data.sims) ? data.sims : [];
+    const expenses = Array.isArray(data.expenses) ? data.expenses : [];
+    const signature = dataSignature(sims, expenses);
+    const changed = signature !== state.dataSignature;
     state.lastSync = new Date();
-    state.loaded = true;
     if (!IS_MOCK) state.conn = "online";
-    prepareData();
-    populateSharedLists();
     $("#loadError").hidden = true;
-    renderView();
+    if (changed || !state.loaded) {
+      state.dataSignature = signature;
+      state.sims = sims;
+      state.expenses = expenses;
+      state.loaded = true;
+      prepareData();
+      if (silent && !canRenderQuietly()) {
+        state.pendingRender = true;
+      } else {
+        populateSharedLists();
+        renderView();
+        state.pendingRender = false;
+      }
+    }
+    checkAlertNotifications();
   } catch (err) {
     console.error(err);
     if (!IS_MOCK) state.conn = "offline";
-    $("#loadErrorMsg").textContent = `เชื่อมต่อ Server ไม่สำเร็จ: ${err.message}`;
-    $("#loadError").hidden = false;
+    if (!silent) {
+      $("#loadErrorMsg").textContent = `เชื่อมต่อ Server ไม่สำเร็จ: ${err.message}`;
+      $("#loadError").hidden = false;
+    }
   } finally {
-    setLoading(false);
+    if (!silent) setLoading(false);
     updateChrome();
+    state.loading = null;
+    finish();
   }
+}
+
+/** ลายเซ็นข้อมูลแบบย่อ ใช้ตรวจว่าข้อมูลจาก Server เปลี่ยนจากรอบก่อนหรือไม่ */
+function dataSignature(sims, expenses) {
+  const text = JSON.stringify([sims, expenses]);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `${text.length}:${(h >>> 0).toString(36)}`;
+}
+
+/** วาดหน้าจอใหม่ได้โดยไม่รบกวนผู้ใช้หรือไม่ */
+function canRenderQuietly() {
+  if (document.hidden) return false;
+  if ($("#simDialog").open) return false;
+  if (state.imp?.running) return false;
+  const a = document.activeElement;
+  if (a && a.closest("main") && a.matches("input, select, textarea")) return false;
+  return true;
+}
+
+function flushPendingRender() {
+  if (!state.pendingRender || !canRenderQuietly()) return;
+  state.pendingRender = false;
+  populateSharedLists();
+  renderView();
+  updateChrome();
+}
+
+/* ==========================================================================
+   Alerts: favicon badge, app badge (PWA) and Windows notifications
+   ========================================================================== */
+const NOTIFY_KEY = `rst_sim_alert_keys_${IS_MOCK ? "mock" : "server"}`;
+const FAVICON_SIZE = 64;
+let faviconBase = null;
+
+function readAlertBaseline() {
+  try {
+    const raw = localStorage.getItem(NOTIFY_KEY);
+    return raw ? new Set(JSON.parse(raw)) : null;
+  } catch (e) { return null; }
+}
+function saveAlertBaseline(keys) {
+  try { localStorage.setItem(NOTIFY_KEY, JSON.stringify([...keys])); } catch (e) { /* storage unavailable */ }
+}
+const alertKey = (a) => `${a.sim.key}|${a.kind}`;
+
+/** วาดไอคอนซิม (ใช้เป็น favicon) ลงบน canvas */
+function drawSimIcon(ctx, size) {
+  const u = size / 64;
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = "#0D5C61";
+  ctx.beginPath();
+  ctx.moveTo(12 * u, 4 * u); ctx.lineTo(40 * u, 4 * u); ctx.lineTo(54 * u, 18 * u);
+  ctx.lineTo(54 * u, 60 * u); ctx.lineTo(12 * u, 60 * u); ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#B48A2C";
+  ctx.fillRect(19 * u, 26 * u, 28 * u, 22 * u);
+  ctx.fillStyle = "rgba(0,0,0,.3)";
+  ctx.fillRect(31 * u, 26 * u, 4 * u, 22 * u);
+  ctx.fillRect(19 * u, 33 * u, 28 * u, 2.5 * u);
+  ctx.fillRect(19 * u, 40 * u, 28 * u, 2.5 * u);
+}
+
+/** favicon พร้อมจุดแดงและตัวเลข (count = 0 คือไอคอนปกติ) */
+function updateFaviconBadge(count) {
+  const link = $("#favicon");
+  if (!link) return;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = FAVICON_SIZE;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    drawSimIcon(ctx, FAVICON_SIZE);
+    if (!faviconBase) faviconBase = canvas.toDataURL("image/png");
+    if (count > 0) {
+      const label = count > 99 ? "99+" : String(count);
+      const r = label.length > 2 ? 22 : label.length > 1 ? 20 : 18;
+      const cx = FAVICON_SIZE - r;
+      const cy = r;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = "#D92D20";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.stroke();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `bold ${label.length > 2 ? 18 : label.length > 1 ? 24 : 28}px Arial, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, cx, cy + 1);
+      link.href = canvas.toDataURL("image/png");
+    } else {
+      link.href = faviconBase;
+    }
+  } catch (e) { /* canvas unavailable: keep the static icon */ }
+}
+
+/** จุดแดงบนไอคอนแอปใน Taskbar (เฉพาะเมื่อติดตั้งเป็น PWA ใน Chrome/Edge) */
+function updateAppBadge(count) {
+  try {
+    if (count > 0 && "setAppBadge" in navigator) navigator.setAppBadge(count).catch(() => {});
+    else if (!count && "clearAppBadge" in navigator) navigator.clearAppBadge().catch(() => {});
+  } catch (e) { /* not supported */ }
+}
+
+function updateBadges(count) {
+  if (count === state.badgeCount) return;
+  state.badgeCount = count;
+  updateFaviconBadge(count);
+  updateAppBadge(count);
+}
+
+const notifySupported = () => "Notification" in window && window.isSecureContext;
+
+function updateNotifyInfo() {
+  const el = $("#notifyInfo");
+  if (!el) return;
+  if (!notifySupported()) { el.textContent = "แจ้งเตือนบนเครื่อง: เบราว์เซอร์นี้ไม่รองรับ"; return; }
+  const p = Notification.permission;
+  el.textContent = p === "granted" ? "แจ้งเตือนบนเครื่อง: เปิดอยู่"
+    : p === "denied" ? "แจ้งเตือนบนเครื่อง: ถูกปิด (เปิดได้ที่ไอคอนแม่กุญแจข้างแถบที่อยู่)"
+      : "แจ้งเตือนบนเครื่อง: คลิกที่หน้าเว็บเพื่ออนุญาต";
+}
+
+/** ขอสิทธิ์แจ้งเตือนเมื่อผู้ใช้เริ่มโต้ตอบครั้งแรก (เบราว์เซอร์บล็อกการขอสิทธิ์ที่ไม่ได้มาจากการกระทำของผู้ใช้) */
+function setupNotificationPermission() {
+  updateNotifyInfo();
+  if (!notifySupported() || Notification.permission !== "default") return;
+  const ask = () => {
+    Notification.requestPermission()
+      .then((p) => {
+        updateNotifyInfo();
+        if (p === "granted") checkAlertNotifications();
+      })
+      .catch(() => {});
+  };
+  document.addEventListener("pointerdown", ask, { once: true, capture: true });
+}
+
+/**
+ * แจ้งเตือนเมื่อจำนวนซิมที่ต้องติดตามเพิ่มขึ้นจากรอบก่อน
+ * รอบก่อนจำไว้ใน localStorage แยกโหมดทดลอง/Server จึงไม่แจ้งรายการเดิมซ้ำเมื่อรีเฟรชหน้า
+ */
+function checkAlertNotifications() {
+  if (!state.loaded) return;
+  const alerts = computeAlerts();
+  const keys = new Set(alerts.map(alertKey));
+  const prev = readAlertBaseline();
+  const prevCount = prev ? prev.size : 0;
+  const fresh = alerts.filter((a) => !prev || !prev.has(alertKey(a)));
+  const granted = notifySupported() && Notification.permission === "granted";
+
+  if (granted && alerts.length > prevCount && fresh.length) {
+    showAlertNotification(alerts, fresh);
+  }
+  // เก็บรอบนี้เป็นฐานเฉพาะเมื่อแจ้งได้ หรือจำนวนไม่ได้เพิ่ม เพื่อไม่ให้ตกหล่นรายการใหม่ก่อนได้สิทธิ์
+  if (granted || alerts.length <= prevCount) saveAlertBaseline(keys);
+}
+
+function showAlertNotification(alerts, fresh) {
+  const lines = fresh.slice(0, 3).map((a) => {
+    const s = a.sim;
+    const who = [s.user, s.branch].filter(Boolean).join(" / ") || "ไม่ระบุผู้ใช้งาน";
+    return `${displayPhone(s.phone)}  ${a.title}  (${who})`;
+  });
+  if (fresh.length > 3) lines.push(`และอีก ${fresh.length - 3} รายการ`);
+  try {
+    const n = new Notification(`RST The SIM: ซิมต้องติดตามใหม่ ${fresh.length} รายการ`, {
+      body: `${lines.join("\n")}\nรวมที่ต้องติดตามทั้งหมด ${alerts.length} รายการ`,
+      icon: "./icon-192.png",
+      badge: "./icon-192.png",
+      tag: "rst-sim-alerts",
+      renotify: true,
+      requireInteraction: fresh.some((a) => a.tone === "danger"),
+    });
+    n.onclick = (e) => {
+      e.preventDefault();
+      try { window.focus(); } catch (err) { /* ignore */ }
+      if (location.hash !== "#dashboard") location.hash = "dashboard";
+      showView("dashboard");
+      flushPendingRender();
+      n.close();
+    };
+  } catch (err) {
+    console.warn("Notification failed", err);
+  }
+}
+
+/** เช็กข้อมูลใหม่เบื้องหลังตาม SETTINGS.AUTO_SYNC_MS */
+function startAutoSync() {
+  if (!(SETTINGS.AUTO_SYNC_MS > 0)) return;
+  clearInterval(state.syncTimer);
+  state.syncTimer = setInterval(() => {
+    if (state.imp?.running || !navigator.onLine) return;
+    loadAll({ silent: true });
+  }, SETTINGS.AUTO_SYNC_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    flushPendingRender();
+    const age = state.lastSync ? Date.now() - state.lastSync.getTime() : Infinity;
+    if (age > SETTINGS.AUTO_SYNC_MS) loadAll({ silent: true });
+  });
+  document.addEventListener("focusout", () => setTimeout(flushPendingRender, 300));
+  $("#simDialog").addEventListener("close", () => setTimeout(flushPendingRender, 300));
 }
 
 function showView(view) {
@@ -3371,7 +3612,9 @@ function init() {
   updateChrome();
   const v = location.hash.slice(1);
   showView(VIEWS[v] ? v : "dashboard");
-  loadAll();
+  setupNotificationPermission();
+  updateFaviconBadge(0);
+  loadAll().then(startAutoSync);
 }
 
 document.addEventListener("DOMContentLoaded", init);
