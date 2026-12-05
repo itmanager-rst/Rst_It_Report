@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RST IT Action Plan & Flow Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <style>
+    body { font-family: 'Sarabun', sans-serif; background-color: #f1f5f9; }
+    .flow-connector::after {
+      content: '\f061';
+      font-family: 'Font Awesome 6 Free';
+      font-weight: 900;
+      position: absolute;
+      right: -18px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #94a3b8;
+      z-index: 10;
+    }
+    @media (max-width: 1024px) {
+      .flow-connector::after { display: none; }
+    }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <!-- Top Navbar -->
+  <nav class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-blue-600 p-2.5 rounded-xl shadow">
+          <i class="fa-solid fa-diagram-project text-xl"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight">RST IT Action Plan & Flow Tracker</h1>
+          <p class="text-xs text-slate-400">ระบบติดตามแผนงานรายสัปดาห์ & วิเคราะห์ผลสำเร็จ | Dev: tana.pittayatanadol</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- ตัวเลือกปี (2026 / 2027 / ทั้งหมด) -->
+        <div class="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700 text-xs">
+          <button id="btnYearALL" onclick="setYearFilter('ALL')" class="px-2.5 py-1 rounded-md font-medium transition bg-blue-600 text-white">ทุกปี</button>
+          <button id="btnYear2026" onclick="setYearFilter('2026')" class="px-2.5 py-1 rounded-md font-medium transition text-slate-300 hover:text-white">ปี 2026</button>
+          <button id="btnYear2027" onclick="setYearFilter('2027')" class="px-2.5 py-1 rounded-md font-medium transition text-slate-300 hover:text-white">ปี 2027</button>
+        </div>
+
+        <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <i class="fa-solid fa-circle-notch fa-spin mr-1"></i> กำลังเชื่อมฐานข้อมูล...
+        </span>
+        <button onclick="openConfigModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-sm border border-slate-700 transition" title="ตั้งค่า Web App URL">
+          <i class="fa-solid fa-gear"></i> URL
+        </button>
+        <button onclick="loadData()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-sm border border-slate-700 transition">
+          <i class="fa-solid fa-rotate"></i> รีเฟรช
+        </button>
+        <button onclick="openAddModal()" class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shadow transition">
+          <i class="fa-solid fa-plus mr-1"></i> เพิ่มแผนงาน
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+    <!-- Shopee / Lazada Style Flow Progress Tracker -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-700">
+            <i class="fa-solid fa-truck-fast mr-1"></i> Live Flow Tracking
+          </span>
+          <h2 id="trackerTitle" class="font-bold text-slate-800 text-base mt-1.5">
+            สถานะการไหลของแผนงาน (ทุกปี) — ตำแหน่งปัจจุบันของ Flow
+          </h2>
+        </div>
+        <div id="trackerBadge" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 border border-slate-200">
+          กำลังคำนวณเส้นทาง Flow...
+        </div>
+      </div>
+
+      <!-- Horizontal Stepper Bar -->
+      <div class="relative pt-2 pb-1">
+        <!-- เส้นพื้นหลัง -->
+        <div class="hidden md:block absolute top-8 left-[12%] right-[12%] h-1.5 bg-slate-200 rounded-full z-0"></div>
+        <!-- เส้นความคืบหน้า -->
+        <div id="shipmentProgressLine" class="hidden md:block absolute top-8 left-[12%] h-1.5 bg-gradient-to-r from-blue-600 via-orange-500 to-emerald-500 rounded-full z-0 transition-all duration-700" style="width: 0%;"></div>
+
+        <div id="shipmentStepsGrid" class="grid grid-cols-1 md:grid-cols-4 gap-4 relative z-10">
+          <!-- Rendered by JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Executive KPI Cards -->
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs text-slate-500 font-medium">ความคืบหน้าภาพรวม</div>
+        <div class="flex items-end justify-between mt-1">
+          <span id="kpiOverall" class="text-2xl font-bold text-blue-600">0%</span>
+          <i class="fa-solid fa-chart-line text-blue-200 text-2xl"></i>
+        </div>
+        <div class="w-full bg-slate-100 h-1.5 rounded-full mt-2 overflow-hidden">
+          <div id="kpiOverallBar" class="bg-blue-600 h-full transition-all duration-500" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs text-slate-500 font-medium">แผนงานทั้งหมด</div>
+        <div class="flex items-end justify-between mt-1">
+          <span id="kpiTotal" class="text-2xl font-bold text-slate-800">0</span>
+          <span class="text-xs text-slate-400">รายการ</span>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-l-emerald-500 border border-slate-200">
+        <div class="text-xs text-emerald-700 font-medium">สำเร็จแล้ว (Done)</div>
+        <div class="flex items-end justify-between mt-1">
+          <span id="kpiDone" class="text-2xl font-bold text-emerald-600">0</span>
+          <i class="fa-solid fa-circle-check text-emerald-200 text-2xl"></i>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-l-amber-500 border border-slate-200">
+        <div class="text-xs text-amber-700 font-medium">กำลังดำเนินการ</div>
+        <div class="flex items-end justify-between mt-1">
+          <span id="kpiProgress" class="text-2xl font-bold text-amber-600">0</span>
+          <i class="fa-solid fa-spinner text-amber-200 text-2xl"></i>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-l-rose-500 border border-slate-200">
+        <div class="text-xs text-rose-700 font-medium">ติดปัญหา / รอดำเนินการ</div>
+        <div class="flex items-end justify-between mt-1">
+          <span id="kpiPending" class="text-2xl font-bold text-rose-600">0</span>
+          <i class="fa-solid fa-triangle-exclamation text-rose-200 text-2xl"></i>
+        </div>
+      </div>
+    </div>
+
+    <!-- Weekly Flow Board (4 Columns) -->
+    <section>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
+          <i class="fa-solid fa-timeline text-blue-600"></i> Flow การดำเนินงานรายสัปดาห์ (คลิกที่การ์ดเพื่ออัปเดตสถานะและบันทึกเหตุผล)
+        </h2>
+        <div class="flex flex-wrap gap-2 text-xs">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> เสร็จสิ้น</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span> กำลังทำ</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> ติดปัญหา</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span> รอดำเนินการ</span>
+        </div>
+      </div>
+
+      <div id="weeklyFlowContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+        <!-- Rendered by JS -->
+      </div>
+    </section>
+
+    <!-- Root Cause / Lesson Learned Summary Table -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+        <div>
+          <h3 class="font-bold text-slate-800 text-base">
+            <i class="fa-solid fa-magnifying-glass-chart text-indigo-600 mr-1.5"></i> บันทึกวิเคราะห์เหตุผล (สำเร็จเพราะอะไร / ยังไม่สำเร็จเพราะอะไร)
+          </h3>
+          <p class="text-xs text-slate-500">รวบรวมปัจจัยความสำเร็จและอุปสรรคหน้างานเพื่อใช้สรุปรายงานผู้บริหาร</p>
+        </div>
+        <select id="filterWeek" onchange="renderAll()" class="text-sm border border-slate-300 rounded-lg px-3 py-1.5 bg-white">
+          <option value="ALL">แสดงทุกสัปดาห์ (Week 1 - 4)</option>
+          <option value="1">เฉพาะ สัปดาห์ที่ 1</option>
+          <option value="2">เฉพาะ สัปดาห์ที่ 2</option>
+          <option value="3">เฉพาะ สัปดาห์ที่ 3</option>
+          <option value="4">เฉพาะ สัปดาห์ที่ 4</option>
+        </select>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="bg-slate-100 text-slate-600 text-xs uppercase">
+            <tr>
+              <th class="px-4 py-3 w-24">ปี / Week</th>
+              <th class="px-4 py-3 w-52">หัวข้องาน (Subject)</th>
+              <th class="px-4 py-3 w-36">สถานะ / %</th>
+              <th class="px-4 py-3">เหตุผลวิเคราะห์ (สำเร็จเพราะอะไร / ยังไม่สำเร็จเพราะอะไร)</th>
+              <th class="px-4 py-3 w-32 text-center">จัดการ</th>
+            </tr>
+          </thead>
+          <tbody id="reasonTableBody" class="divide-y divide-slate-200">
+            <!-- Rendered by JS -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal: Update Status & Reason -->
+  <div id="editModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-fade-in">
+      <div class="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+        <h3 class="font-bold text-base"><i class="fa-solid fa-pen-to-square mr-1.5 text-blue-400"></i> อัปเดตขั้นตอน & บันทึกเหตุผล</h3>
+        <button onclick="closeModal('editModal')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form id="editForm" onsubmit="submitUpdate(event)" class="p-5 space-y-4">
+        <input type="hidden" id="editId">
+        <div>
+          <span id="editWeekBadge" class="text-xs font-semibold bg-blue-100 text-blue-700 px-2 py-0.5 rounded">Week 1</span>
+          <h4 id="editSubject" class="font-bold text-lg text-slate-800 mt-1"></h4>
+          <p id="editDesc" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">สถานะปัจจุบัน</label>
+            <select id="editStatus" onchange="autoAdjustProgress()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+              <option value="รอดำเนินการ">รอดำเนินการ</option>
+              <option value="กำลังดำเนินการ">กำลังดำเนินการ</option>
+              <option value="เสร็จสิ้น">เสร็จสิ้น</option>
+              <option value="ติดปัญหา/ล่าช้า">ติดปัญหา/ล่าช้า</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">ความคืบหน้า (%)</label>
+            <input type="number" id="editProgress" min="0" max="100" oninput="autoAdjustStatus()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold text-blue-600 focus:ring-2 focus:ring-blue-500 outline-none">
+            <div class="flex gap-1 mt-1.5">
+              <button type="button" onclick="setQuickProgress(0)" class="flex-1 text-[10px] bg-slate-100 hover:bg-slate-200 py-0.5 rounded text-slate-600">0%</button>
+              <button type="button" onclick="setQuickProgress(25)" class="flex-1 text-[10px] bg-slate-100 hover:bg-slate-200 py-0.5 rounded text-slate-600">25%</button>
+              <button type="button" onclick="setQuickProgress(50)" class="flex-1 text-[10px] bg-slate-100 hover:bg-slate-200 py-0.5 rounded text-slate-600">50%</button>
+              <button type="button" onclick="setQuickProgress(75)" class="flex-1 text-[10px] bg-slate-100 hover:bg-slate-200 py-0.5 rounded text-slate-600">75%</button>
+              <button type="button" onclick="setQuickProgress(100)" class="flex-1 text-[10px] bg-emerald-100 hover:bg-emerald-200 py-0.5 rounded text-emerald-700 font-bold">100%</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">
+            <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i> เหตุผล: สำเร็จเพราะอะไร / ยังไม่สำเร็จเพราะอะไร
+          </label>
+          <textarea id="editReason" rows="3" placeholder="ระบุปัจจัยที่ทำให้งานสำเร็จ หรืออุปสรรค/สาเหตุที่ทำให้งานยังไม่เสร็จ..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">หมายเหตุเพิ่มเติม (Remark)</label>
+          <input type="text" id="editRemark" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <button type="button" id="btnDeleteModal" onclick="deleteFromModal()" class="px-3.5 py-2 rounded-lg text-sm font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition">
+            <i class="fa-solid fa-trash-can mr-1"></i> ลบหัวข้อ
+          </button>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeModal('editModal')" class="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">ยกเลิก</button>
+            <button type="submit" id="btnSaveUpdate" class="px-5 py-2 rounded-lg text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white shadow">
+              <i class="fa-solid fa-floppy-disk mr-1"></i> บันทึกข้อมูล
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add New Task -->
+  <div id="addModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden">
+      <div class="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+        <h3 class="font-bold text-base"><i class="fa-solid fa-plus-circle mr-1.5 text-emerald-400"></i> เพิ่มแผนงานใหม่</h3>
+        <button onclick="closeModal('addModal')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <form onsubmit="submitCreate(event)" class="p-5 space-y-3">
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">ปีแผนงาน</label>
+            <select id="addYear" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="2027" selected>ปี 2027</option>
+              <option value="2026">ปี 2026</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">สัปดาห์ที่ (Week)</label>
+            <select id="addWeek" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="1">สัปดาห์ที่ 1</option>
+              <option value="2">สัปดาห์ที่ 2</option>
+              <option value="3">สัปดาห์ที่ 3</option>
+              <option value="4">สัปดาห์ที่ 4</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">สถานะเริ่มต้น</label>
+            <select id="addStatus" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="รอดำเนินการ">รอดำเนินการ</option>
+              <option value="กำลังดำเนินการ">กำลังดำเนินการ</option>
+              <option value="เสร็จสิ้น">เสร็จสิ้น</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">หัวข้องาน (Subject) *</label>
+          <input type="text" id="addSubject" required placeholder="เช่น Branch Wi-Fi Roaming" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">รายละเอียด (Description)</label>
+          <textarea id="addDesc" rows="2" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">เหตุผล / เป้าหมายเบื้องต้น</label>
+          <textarea id="addReason" rows="2" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('addModal')" class="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">ยกเลิก</button>
+          <button type="submit" id="btnSaveCreate" class="px-5 py-2 rounded-lg text-sm font-medium bg-emerald-600 hover:bg-emerald-700 text-white">บันทึกแผนงาน</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Config Google Apps Script URL -->
+  <div id="configModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden">
+      <div class="bg-slate-900 text-white px-5 py-3.5 flex justify-between items-center">
+        <h3 class="font-bold text-base"><i class="fa-solid fa-link mr-1.5 text-blue-400"></i> ตั้งค่า Web App URL</h3>
+        <button onclick="closeModal('configModal')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p class="text-xs text-slate-600">นำ URL ที่ได้จากการ Deploy Web App (ลงท้ายด้วย <code class="bg-slate-100 px-1 rounded">/exec</code>) มาวางที่นี่ ระบบจะจำค่าไว้ในเบราว์เซอร์ให้ทันที</p>
+        <input type="url" id="gasUrlInput" placeholder="https://script.google.com/macros/s/...../exec" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono">
+        <div class="flex justify-end gap-2 pt-2">
+          <button onclick="closeModal('configModal')" class="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">ปิด</button>
+          <button onclick="saveGasUrl()" class="px-5 py-2 rounded-lg text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white">บันทึกและเชื่อมต่อ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyLehZC-pjFwqi6VdZq0FDtGpyOFpHEf8OCkY5YGvDW-KOilYLCzFbSiBaQ80oszABLaQ/exec";
+    
+    let GAS_WEB_APP_URL = localStorage.getItem('RST_ACTION_GAS_URL') || DEFAULT_GAS_URL;
+    let actionData = [];
+    let currentYearFilter = 'ALL';
+    let reorderQueue = Promise.resolve();
+
+    // ข้อมูลตั้งต้น (ครอบคลุมแผน 2026 และแผนปี 2027)
+    const INITIAL_SEED_DATA = [
+      // --- แผนปี 2026 ---
+      { ID: 'ACT-01', Year: '2026', Week: 1, Subject: 'Network Optimization', Description: 'ปรับปรุงจุดอับสัญญาณและจัดการ VLAN ให้เป็นระเบียบตามที่สำรวจไว้', Status: 'เสร็จสิ้น', Progress: 100, Reason_Analysis: 'สำรวจจุดอับสัญญาณครบทุกสาขาและปรับ Channel/VLAN บน MikroTik และ Aruba AP เรียบร้อย', Remark: 'แก้ไขจุดที่ต้องปรับปรุงเพิ่มจากเดือนแรก' },
+      { ID: 'ACT-02', Year: '2026', Week: 1, Subject: 'Access & Identity Control', Description: 'จัดระเบียบสิทธิ์พนักงาน (Google Workspace/Office 365) และเปิดใช้ MFA', Status: 'กำลังดำเนินการ', Progress: 70, Reason_Analysis: 'เปิดใช้ MFA ให้กลุ่มผู้บริหารและบัญชีแล้ว เหลือพนักงานหน้าร้านบางสาขาที่ต้องนัดรีโมทตั้งค่า', Remark: 'ต่อเนื่องจาก Account Inventory' },
+      { ID: 'ACT-03', Year: '2026', Week: 1, Subject: 'Bandwidth Management', Description: 'ตั้งค่าการจำกัดความเร็ว (Queue) และจัดลำดับความสำคัญของ Traffic (QoS)', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: 'รอเก็บ Log ปริมาณการใช้งานช่วงพีคของระบบ ERP ก่อนกำหนดเพดาน Queue', Remark: 'ปรับปรุงประสิทธิภาพเน็ต' },
+      { ID: 'ACT-04', Year: '2026', Week: 2, Subject: 'Core Service Redundancy', Description: 'ตั้งค่าระบบสำรองเน็ต (Failover) ให้สลับการทำงานอัตโนมัติเมื่อเส้นหลักหลุด', Status: 'เสร็จสิ้น', Progress: 100, Reason_Analysis: 'ตั้งค่า Dual-ISP Failover บน MikroTik RB1100AHx4 สำเร็จ สลับสายอัตโนมัติใน 5 วินาที', Remark: 'พัฒนาต่อจาก Backup Link Proposal' },
+      { ID: 'ACT-05', Year: '2026', Week: 2, Subject: 'Centralized Data Policy', Description: 'กำหนดสิทธิ์การเข้าถึงโฟลเดอร์กลาง แยกตามแผนกอย่างชัดเจน', Status: 'กำลังดำเนินการ', Progress: 50, Reason_Analysis: 'สร้างโครงสร้าง Folder บน Synology NAS เรียบร้อย รอหัวหน้าแต่ละแผนกยืนยันรายชื่อ', Remark: 'เพิ่มความปลอดภัยให้ NAS' },
+      { ID: 'ACT-06', Year: '2026', Week: 2, Subject: 'Storage & Backup Schedule', Description: 'ตั้งค่าการสำรองข้อมูลอัตโนมัติ (Automated Backup) และระบบ Snapshot', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'เปลี่ยนจาก Manual เป็นอัตโนมัติ' },
+      { ID: 'ACT-07', Year: '2026', Week: 3, Subject: 'VPN Client Standard', Description: 'สร้างคู่มือและติดตั้งโปรแกรม VPN สำหรับพนักงานหรือสาขาที่ต้องเชื่อมต่อระยะไกล', Status: 'ติดปัญหา/ล่าช้า', Progress: 30, Reason_Analysis: 'ยังไม่สำเร็จทั้งหมดเนื่องจากโน้ตบุ๊กพนักงานบางเครื่องเป็น Windows รุ่นเก่าและติดสิทธิ์ Admin เครื่อง', Remark: 'ต่อยอดจาก Branch Connection' },
+      { ID: 'ACT-08', Year: '2026', Week: 3, Subject: 'IT Ticket Implementation', Description: 'เริ่มใช้งานระบบรับแจ้งซ่อมอย่างเป็นทางการ พร้อมจัดทำแบบฟอร์มบันทึกปัญหา', Status: 'กำลังดำเนินการ', Progress: 60, Reason_Analysis: 'พัฒนาตัวระบบ RST-FixPoint เสร็จแล้ว อยู่ระหว่างทดสอบ Flow แจ้งเตือน', Remark: 'ต่อยอดจาก IT Support Channel' },
+      { ID: 'ACT-09', Year: '2026', Week: 3, Subject: 'Digital Asset Register', Description: 'อัปเดตทะเบียนทรัพย์สินไอทีเข้าระบบดิจิทัล', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'เปลี่ยนจากสมุดคุมมาเป็นระบบดิจิทัล' },
+      { ID: 'ACT-10', Year: '2026', Week: 4, Subject: 'IT Policy & Security Training', Description: 'จัดทำคู่มือความปลอดภัยเบื้องต้นสำหรับพนักงาน (รหัสผ่าน, Phishing)', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'สร้างความตระหนักรู้' },
+      { ID: 'ACT-11', Year: '2026', Week: 4, Subject: 'Monthly IT Summary Report', Description: 'สรุปผลการปรับปรุงระบบและรายงานสถานะความปลอดภัยให้ผู้บริหาร', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'ต่อยอดจาก Gap Analysis Report' },
+
+      // --- แผนปี 2027 (ต่อยอดความเสถียร มาตรฐาน และระบบสนับสนุนธุรกิจ) ---
+      { ID: 'ACT-2027-01', Year: '2027', Week: 1, Subject: '2027 Carry-Over & Branch Standardization', Description: 'ปิดงานค้างจากปี 2026 และปรับมาตรฐาน Network / VPN / MFA ทุกสาขาให้เหมือนกัน', Status: 'กำลังดำเนินการ', Progress: 20, Reason_Analysis: 'เริ่มต้นปีด้วยการสรุปรายการค้างและไล่เก็บมาตรฐานรายสาขาเพื่อลดปัญหาซ้ำซ้อน', Remark: 'โฟกัสต้นปี 2027' },
+      { ID: 'ACT-2027-02', Year: '2027', Week: 2, Subject: 'Backup Restore Drill & Storage Scaling', Description: 'ทดสอบกู้คืนข้อมูลจาก Backup / Snapshot จริง และวางแผนเพิ่มพื้นที่เก็บข้อมูลระยะยาว', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'ป้องกันข้อมูลสูญหายและดิสก์เต็ม' },
+      { ID: 'ACT-2027-03', Year: '2027', Week: 3, Subject: 'Access Audit & Cyber Awareness 2027', Description: 'ทบทวนสิทธิ์ผู้ใช้งานเข้า-ออก และจัดอบรมความปลอดภัยไซเบอร์ให้พนักงาน', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'ลดความเสี่ยงด้านสิทธิ์และ Phishing' },
+      { ID: 'ACT-2027-04', Year: '2027', Week: 4, Subject: 'Internal App & BI Decision Flow', Description: 'เชื่อมโยงข้อมูลรายงาน/สต็อก/KPI ให้ผู้บริหารดูภาพรวมได้ไวขึ้น และสรุปแผนปีถัดไป', Status: 'รอดำเนินการ', Progress: 0, Reason_Analysis: '', Remark: 'ต่อยอดระบบภายในที่พัฒนาไว้' }
+    ];
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadData();
+    });
+
+    function setYearFilter(yr) {
+      currentYearFilter = yr;
+      ['ALL', '2026', '2027'].forEach(k => {
+        const btn = document.getElementById('btnYear' + k);
+        if (k === yr) {
+          btn.className = 'px-2.5 py-1 rounded-md font-medium transition bg-blue-600 text-white';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-md font-medium transition text-slate-300 hover:text-white';
+        }
+      });
+      renderAll();
+    }
+
+    function getFilteredByYear() {
+      return actionData.map(item => ({
+        ...item,
+        Year: String(item.Year || '2026')
+      })).filter(item => currentYearFilter === 'ALL' || item.Year === currentYearFilter);
+    }
+
+    async function loadData() {
+      const statusEl = document.getElementById('connStatus');
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        statusEl.innerHTML = '<i class="fa-solid fa-flask text-amber-400 mr-1"></i> โหมดจำลอง (Demo Mode)';
+        actionData = [...INITIAL_SEED_DATA];
+        renderAll();
+        return;
+      }
+
+      statusEl.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin text-blue-400 mr-1"></i> กำลังเชื่อมฐานข้อมูล...';
+      try {
+        const res = await fetch(GAS_WEB_APP_URL);
+        const json = await res.json();
+        if (json.status === 'success') {
+          const sheetRows = json.data || [];
+          const has2027InSheet = sheetRows.some(r => String(r.Year) === '2027' || String(r.ID).includes('2027'));
+          const extra2027 = has2027InSheet ? [] : INITIAL_SEED_DATA.filter(x => x.Year === '2027');
+          actionData = [...sheetRows, ...extra2027];
+          statusEl.innerHTML = '<i class="fa-solid fa-circle-check text-emerald-400 mr-1"></i> เชื่อมฐานข้อมูลสำเร็จ';
+          renderAll();
+        } else {
+          throw new Error(json.message);
+        }
+      } catch (err) {
+        console.error(err);
+        statusEl.innerHTML = '<i class="fa-solid fa-circle-xmark text-rose-400 mr-1"></i> เชื่อมฐานข้อมูลไม่สำเร็จ';
+        actionData = [...INITIAL_SEED_DATA];
+        renderAll();
+      }
+    }
+
+    function getStatusStyle(status) {
+      switch (status) {
+        case 'เสร็จสิ้น':
+          return { badge: 'bg-emerald-100 text-emerald-800 border-emerald-200', border: 'border-t-4 border-t-emerald-500', bar: 'bg-emerald-500', icon: 'fa-circle-check text-emerald-600' };
+        case 'กำลังดำเนินการ':
+          return { badge: 'bg-amber-100 text-amber-800 border-amber-200', border: 'border-t-4 border-t-amber-500', bar: 'bg-amber-500', icon: 'fa-spinner text-amber-600' };
+        case 'ติดปัญหา/ล่าช้า':
+          return { badge: 'bg-rose-100 text-rose-800 border-rose-200', border: 'border-t-4 border-t-rose-500', bar: 'bg-rose-500', icon: 'fa-triangle-exclamation text-rose-600' };
+        default:
+          return { badge: 'bg-slate-100 text-slate-700 border-slate-200', border: 'border-t-4 border-t-slate-400', bar: 'bg-slate-400', icon: 'fa-clock text-slate-500' };
+      }
+    }
+
+    function renderAll() {
+      const scopedData = getFilteredByYear();
+      renderShipmentFlow(scopedData);
+      renderKPIs(scopedData);
+      renderWeeklyFlow(scopedData);
+      renderReasonTable(scopedData);
+    }
+
+    function renderShipmentFlow(data) {
+      const yearLabel = currentYearFilter === 'ALL' ? 'ทุกปี (2026 - 2027)' : `ปี ${currentYearFilter}`;
+      document.getElementById('trackerTitle').textContent = `สถานะการไหลของแผนงาน (${yearLabel}) — ตำแหน่งปัจจุบันของ Flow`;
+
+      const stages = [
+        { step: 1, title: 'รับแผน & เตรียมงาน', sub: 'Week 1 • เริ่มต้น Flow', icon: 'fa-box-open' },
+        { step: 2, title: 'กำลังขับเคลื่อนระบบ', sub: 'Week 2 • วางระบบ/สำรอง', icon: 'fa-truck-moving' },
+        { step: 3, title: 'กระจายมาตรฐาน & ทดสอบ', sub: 'Week 3 • ตรวจสอบ/แก้จุดติด', icon: 'fa-warehouse' },
+        { step: 4, title: 'ส่งมอบ & สรุปผล', sub: 'Week 4 • รายงานผู้บริหาร', icon: 'fa-flag-checkered' }
+      ];
+
+      let activeIndex = 0;
+      const weekAvgs = [1, 2, 3, 4].map(w => {
+        const list = data.filter(x => Number(x.Week) === w);
+        return list.length ? Math.round(list.reduce((a, b) => a + Number(b.Progress || 0), 0) / list.length) : 0;
+      });
+
+      const allDone = data.length > 0 && data.every(x => x.Status === 'เสร็จสิ้น' || Number(x.Progress) >= 100);
+      if (allDone) {
+        activeIndex = 3;
+      } else {
+        const firstIncomplete = weekAvgs.findIndex(avg => avg < 100);
+        activeIndex = firstIncomplete === -1 ? 3 : firstIncomplete;
+      }
+
+      const linePercent = activeIndex === 0 ? 8 : (activeIndex === 1 ? 33 : (activeIndex === 2 ? 58 : 76));
+      document.getElementById('shipmentProgressLine').style.width = linePercent + '%';
+
+      const currentStage = stages[activeIndex];
+      document.getElementById('trackerBadge').innerHTML = `
+        <i class="fa-solid fa-location-dot text-orange-500 mr-1"></i>
+        Flow อยู่ที่: <span class="text-blue-700 font-bold">ด่านที่ ${currentStage.step} — ${currentStage.title}</span> (${weekAvgs[activeIndex]}%)
+      `;
+
+      const grid = document.getElementById('shipmentStepsGrid');
+      grid.innerHTML = stages.map((st, idx) => {
+        const wAvg = weekAvgs[idx];
+        const isCompleted = wAvg === 100;
+        const isCurrent = idx === activeIndex && !isCompleted;
+
+        let circleClass = 'bg-slate-100 text-slate-400 border-slate-300';
+        let cardClass = 'bg-slate-50/70 border-slate-200 opacity-80';
+        let statusTag = `<span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">รอถึงคิว</span>`;
+
+        if (isCompleted) {
+          circleClass = 'bg-emerald-500 text-white border-emerald-500 shadow-md';
+          cardClass = 'bg-emerald-50/50 border-emerald-200';
+          statusTag = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">ผ่านด่านแล้ว (100%)</span>`;
+        } else if (isCurrent) {
+          circleClass = 'bg-orange-500 text-white border-orange-500 ring-4 ring-orange-100 shadow-lg';
+          cardClass = 'bg-orange-50/60 border-orange-300 shadow-xs';
+          statusTag = `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-orange-500 text-white animate-pulse">กำลังไหลอยู่ด่านนี้ (${wAvg}%)</span>`;
+        }
+
+        return `
+          <div class="rounded-xl border p-3.5 text-center transition ${cardClass}">
+            <div class="w-11 h-11 mx-auto rounded-full border-2 flex items-center justify-center text-base mb-2.5 ${circleClass}">
+              <i class="fa-solid ${isCompleted ? 'fa-check' : st.icon}"></i>
+            </div>
+            <div class="text-xs font-bold text-slate-800">${st.title}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5 mb-2">${st.sub}</div>
+            <div>${statusTag}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderKPIs(data) {
+      const total = data.length;
+      const done = data.filter(x => x.Status === 'เสร็จสิ้น').length;
+      const inProg = data.filter(x => x.Status === 'กำลังดำเนินการ').length;
+      const pendingOrIssue = total - done - inProg;
+      const avgProgress = total ? Math.round(data.reduce((acc, cur) => acc + Number(cur.Progress || 0), 0) / total) : 0;
+
+      document.getElementById('kpiOverall').textContent = avgProgress + '%';
+      document.getElementById('kpiOverallBar').style.width = avgProgress + '%';
+      document.getElementById('kpiTotal').textContent = total;
+      document.getElementById('kpiDone').textContent = done;
+      document.getElementById('kpiProgress').textContent = inProg;
+      document.getElementById('kpiPending').textContent = pendingOrIssue;
+    }
+
+    function renderWeeklyFlow(data) {
+      const container = document.getElementById('weeklyFlowContainer');
+      container.innerHTML = '';
+
+      for (let w = 1; w <= 4; w++) {
+        const items = data
+          .filter(x => Number(x.Week) === w)
+          .map((item, originalIndex) => ({ item, originalIndex }))
+          .sort((a, b) => {
+            const yearDiff = Number(a.item.Year || 2026) - Number(b.item.Year || 2026);
+            if (yearDiff !== 0) return yearDiff;
+
+            const aOrder = Number(a.item.Sort_Order);
+            const bOrder = Number(b.item.Sort_Order);
+            const aHasOrder = Number.isFinite(aOrder) && aOrder > 0;
+            const bHasOrder = Number.isFinite(bOrder) && bOrder > 0;
+            if (aHasOrder && bHasOrder && aOrder !== bOrder) return aOrder - bOrder;
+            if (aHasOrder !== bHasOrder) return aHasOrder ? -1 : 1;
+            return a.originalIndex - b.originalIndex;
+          })
+          .map(entry => entry.item);
+        const weekAvg = items.length ? Math.round(items.reduce((a, b) => a + Number(b.Progress || 0), 0) / items.length) : 0;
+        const isLast = w === 4;
+
+        const col = document.createElement('div');
+        col.className = `relative bg-slate-200/70 rounded-2xl p-3.5 border border-slate-300/80 flex flex-col ${!isLast ? 'flow-connector' : ''}`;
+
+        let cardsHtml = items.map(item => {
+          const st = getStatusStyle(item.Status);
+          const hasReason = item.Reason_Analysis && item.Reason_Analysis.trim() !== '';
+          const yr = item.Year || '2026';
+          const sameGroup = items.filter(x => String(x.Year || '2026') === String(yr));
+          const position = sameGroup.findIndex(x => x.ID === item.ID);
+          const isFirst = position === 0;
+          const isLastInGroup = position === sameGroup.length - 1;
+          return `
+            <div onclick="openEditModal('${item.ID}')" class="bg-white rounded-xl p-3.5 shadow-xs hover:shadow-md transition cursor-pointer border border-slate-200 ${st.border} group">
+              <div class="flex items-center justify-between gap-1 mb-1.5">
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ${st.badge}">
+                  <i class="fa-solid ${st.icon} mr-1"></i>${item.Status}
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${yr}</span>
+                  <span class="text-xs font-bold text-slate-600">${item.Progress}%</span>
+                  <div class="inline-flex rounded-md border border-slate-200 overflow-hidden bg-white" title="จัดลำดับภายใน Week ${w}">
+                    <button type="button" onclick="moveWeeklyItem('${item.ID}', -1, event)" ${isFirst ? 'disabled' : ''} class="w-6 h-6 text-[10px] ${isFirst ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'}" aria-label="เลื่อนขึ้น">
+                      <i class="fa-solid fa-chevron-up"></i>
+                    </button>
+                    <button type="button" onclick="moveWeeklyItem('${item.ID}', 1, event)" ${isLastInGroup ? 'disabled' : ''} class="w-6 h-6 text-[10px] border-l border-slate-200 ${isLastInGroup ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'}" aria-label="เลื่อนลง">
+                      <i class="fa-solid fa-chevron-down"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <h4 class="font-bold text-sm text-slate-800 group-hover:text-blue-600 transition">${item.Subject}</h4>
+              <p class="text-xs text-slate-500 mt-1 line-clamp-2">${item.Description}</p>
+              
+              <div class="w-full bg-slate-100 h-1.5 rounded-full mt-2.5 overflow-hidden">
+                <div class="${st.bar} h-full" style="width: ${item.Progress}%"></div>
+              </div>
+
+              ${hasReason ? `
+                <div class="mt-2.5 p-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] text-slate-700">
+                  <span class="font-semibold text-indigo-700"><i class="fa-solid fa-comment-dots mr-1"></i>เหตุผล:</span> ${item.Reason_Analysis}
+                </div>
+              ` : `
+                <div class="mt-2 text-[11px] text-slate-400 italic">+ คลิกเพื่อบันทึกเหตุผลความคืบหน้า</div>
+              `}
+            </div>
+          `;
+        }).join('');
+
+        col.innerHTML = `
+          <div class="flex items-center justify-between mb-2 px-1">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-wider text-blue-700">Step ${w}</span>
+              <h3 class="font-bold text-slate-800 text-base">สัปดาห์ที่ ${w} (Week ${w})</h3>
+            </div>
+            <span class="text-xs font-bold bg-white px-2.5 py-1 rounded-lg shadow-xs text-slate-700 border border-slate-200">${weekAvg}%</span>
+          </div>
+          <div class="w-full bg-slate-300 h-1.5 rounded-full mb-3 overflow-hidden">
+            <div class="bg-blue-600 h-full transition-all duration-500" style="width: ${weekAvg}%"></div>
+          </div>
+          <div class="space-y-3 flex-1">
+            ${cardsHtml || '<div class="text-xs text-slate-400 text-center py-6">ไม่มีรายการในสัปดาห์นี้</div>'}
+          </div>
+        `;
+        container.appendChild(col);
+      }
+    }
+
+    function moveWeeklyItem(id, direction, event) {
+      event.stopPropagation();
+
+      const current = actionData.find(x => x.ID === id);
+      if (!current) return;
+
+      const siblings = actionData
+        .map((item, originalIndex) => ({ item, originalIndex }))
+        .filter(entry =>
+          Number(entry.item.Week) === Number(current.Week) &&
+          String(entry.item.Year || '2026') === String(current.Year || '2026')
+        )
+        .sort((a, b) => {
+          const aOrder = Number(a.item.Sort_Order);
+          const bOrder = Number(b.item.Sort_Order);
+          const aHasOrder = Number.isFinite(aOrder) && aOrder > 0;
+          const bHasOrder = Number.isFinite(bOrder) && bOrder > 0;
+          if (aHasOrder && bHasOrder && aOrder !== bOrder) return aOrder - bOrder;
+          if (aHasOrder !== bHasOrder) return aHasOrder ? -1 : 1;
+          return a.originalIndex - b.originalIndex;
+        })
+        .map(entry => entry.item);
+
+      const currentIndex = siblings.findIndex(x => x.ID === id);
+      const targetIndex = currentIndex + direction;
+      if (currentIndex < 0 || targetIndex < 0 || targetIndex >= siblings.length) return;
+
+      [siblings[currentIndex], siblings[targetIndex]] = [siblings[targetIndex], siblings[currentIndex]];
+      siblings.forEach((item, index) => {
+        item.Sort_Order = index + 1;
+      });
+      renderAll();
+
+      if (GAS_WEB_APP_URL && !GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        const orderedIds = siblings.map(item => item.ID);
+        reorderQueue = reorderQueue
+          .then(async () => {
+            const res = await fetch(GAS_WEB_APP_URL, {
+              method: 'POST',
+              body: JSON.stringify({ action: 'reorder', orderedIds })
+            });
+            const result = await res.json();
+            if (result.status !== 'success') throw new Error(result.message || 'บันทึกลำดับไม่สำเร็จ');
+          })
+          .catch(async err => {
+            alert('บันทึกลำดับไม่สำเร็จ: ' + err.message);
+            await loadData();
+          });
+      }
+    }
+
+    function renderReasonTable(data) {
+      const filter = document.getElementById('filterWeek').value;
+      const tbody = document.getElementById('reasonTableBody');
+      const filtered = (filter === 'ALL' ? [...data] : data.filter(x => String(x.Week) === filter))
+        .sort((a, b) => {
+          const yearDiff = Number(a.Year || 2026) - Number(b.Year || 2026);
+          if (yearDiff !== 0) return yearDiff;
+
+          const weekDiff = Number(a.Week || 0) - Number(b.Week || 0);
+          if (weekDiff !== 0) return weekDiff;
+
+          return String(a.ID || '').localeCompare(String(b.ID || ''), undefined, {
+            numeric: true,
+            sensitivity: 'base'
+          });
+        });
+
+      tbody.innerHTML = filtered.map(item => {
+        const st = getStatusStyle(item.Status);
+        const yr = item.Year || '2026';
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="px-4 py-3 font-bold text-slate-700">
+              <div class="text-[11px] text-blue-600">${yr}</div>
+              <div>Week ${item.Week}</div>
+            </td>
+            <td class="px-4 py-3">
+              <div class="font-bold text-slate-800">${item.Subject}</div>
+              <div class="text-xs text-slate-500">${item.Description}</div>
+            </td>
+            <td class="px-4 py-3">
+              <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full border ${st.badge}">${item.Status}</span>
+              <div class="text-xs font-bold text-slate-600 mt-1">คืบหน้า: ${item.Progress}%</div>
+            </td>
+            <td class="px-4 py-3">
+              ${item.Reason_Analysis 
+                ? `<div class="text-slate-800 bg-amber-50/60 border border-amber-200/70 rounded-lg p-2.5 text-xs leading-relaxed">${item.Reason_Analysis}</div>` 
+                : `<span class="text-xs text-slate-400 italic">- ยังไม่ได้บันทึกเหตุผลวิเคราะห์ -</span>`}
+              ${item.Remark ? `<div class="text-[11px] text-slate-400 mt-1">หมายเหตุ: ${item.Remark}</div>` : ''}
+            </td>
+            <td class="px-4 py-3 text-center">
+              <div class="inline-flex items-center gap-1.5">
+                <button onclick="openEditModal('${item.ID}')" class="text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 rounded-lg text-xs font-medium transition" title="แก้ไขหัวข้อ">
+                  <i class="fa-solid fa-pen"></i>
+                </button>
+                <button onclick="deleteTask('${item.ID}')" class="text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 px-2.5 py-1.5 rounded-lg text-xs font-medium transition" title="ลบหัวข้อ">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // Modal Controls
+    function openEditModal(id) {
+      const item = actionData.find(x => x.ID === id);
+      if (!item) return;
+      document.getElementById('editId').value = item.ID;
+      document.getElementById('editWeekBadge').textContent = `ปี ${item.Year || '2026'} • สัปดาห์ที่ ${item.Week} (${item.ID})`;
+      document.getElementById('editSubject').textContent = item.Subject;
+      document.getElementById('editDesc').textContent = item.Description;
+      document.getElementById('editStatus').value = item.Status;
+      document.getElementById('editProgress').value = item.Progress;
+      document.getElementById('editReason').value = item.Reason_Analysis || '';
+      document.getElementById('editRemark').value = item.Remark || '';
+
+      const modal = document.getElementById('editModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function autoAdjustProgress() {
+      const st = document.getElementById('editStatus').value;
+      const progInput = document.getElementById('editProgress');
+      if (st === 'เสร็จสิ้น') progInput.value = 100;
+      else if (st === 'รอดำเนินการ') progInput.value = 0;
+      else if (st === 'กำลังดำเนินการ' && Number(progInput.value) === 0) progInput.value = 50;
+    }
+
+    function setQuickProgress(val) {
+      document.getElementById('editProgress').value = val;
+      autoAdjustStatus();
+    }
+
+    function autoAdjustStatus() {
+      const val = Number(document.getElementById('editProgress').value);
+      const stSelect = document.getElementById('editStatus');
+      if (val >= 100) stSelect.value = 'เสร็จสิ้น';
+      else if (val > 0 && stSelect.value === 'รอดำเนินการ') stSelect.value = 'กำลังดำเนินการ';
+      else if (val === 0 && stSelect.value === 'เสร็จสิ้น') stSelect.value = 'รอดำเนินการ';
+    }
+
+    async function submitUpdate(e) {
+      e.preventDefault();
+      const btn = document.getElementById('btnSaveUpdate');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> กำลังบันทึก...';
+
+      const payload = {
+        action: 'update',
+        ID: document.getElementById('editId').value,
+        Status: document.getElementById('editStatus').value,
+        Progress: Number(document.getElementById('editProgress').value),
+        Reason_Analysis: document.getElementById('editReason').value,
+        Remark: document.getElementById('editRemark').value
+      };
+
+      const idx = actionData.findIndex(x => x.ID === payload.ID);
+      if (idx !== -1) {
+        actionData[idx] = { ...actionData[idx], ...payload };
+      }
+      renderAll();
+
+      if (GAS_WEB_APP_URL && !GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        try {
+          await fetch(GAS_WEB_APP_URL, {
+            method: 'POST',
+            body: JSON.stringify(payload)
+          });
+        } catch (err) {
+          alert('บันทึกข้อมูลไม่สำเร็จ: ' + err);
+        }
+      }
+
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1"></i> บันทึกข้อมูล';
+      closeModal('editModal');
+    }
+
+    async function deleteFromModal() {
+      const id = document.getElementById('editId').value;
+      const deleted = await deleteTask(id);
+      if (deleted) {
+        closeModal('editModal');
+      }
+    }
+
+    async function deleteTask(id) {
+      const target = actionData.find(x => x.ID === id);
+      const label = target ? `"${target.Subject}"` : id;
+      if (!confirm(`ยืนยันการลบหัวข้อ ${label} ใช่หรือไม่?`)) {
+        return false;
+      }
+
+      const previousData = [...actionData];
+      actionData = actionData.filter(x => x.ID !== id);
+      renderAll();
+
+      if (GAS_WEB_APP_URL && !GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        try {
+          await fetch(GAS_WEB_APP_URL, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'delete', ID: id })
+          });
+        } catch (err) {
+          alert('ลบข้อมูลไม่สำเร็จ: ' + err);
+          actionData = previousData;
+          renderAll();
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function openAddModal() {
+      document.getElementById('addYear').value = currentYearFilter === '2026' ? '2026' : '2027';
+      const modal = document.getElementById('addModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    async function submitCreate(e) {
+      e.preventDefault();
+      const btn = document.getElementById('btnSaveCreate');
+      btn.disabled = true;
+      btn.textContent = 'กำลังบันทึก...';
+
+      const status = document.getElementById('addStatus').value;
+      const yearVal = document.getElementById('addYear').value;
+      const payload = {
+        action: 'create',
+        Year: yearVal,
+        Phase: `ปี ${yearVal}`,
+        Week: Number(document.getElementById('addWeek').value),
+        Subject: document.getElementById('addSubject').value,
+        Description: document.getElementById('addDesc').value,
+        Status: status,
+        Progress: status === 'เสร็จสิ้น' ? 100 : (status === 'กำลังดำเนินการ' ? 50 : 0),
+        Reason_Analysis: document.getElementById('addReason').value,
+        Remark: ''
+      };
+
+      if (GAS_WEB_APP_URL && !GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        await fetch(GAS_WEB_APP_URL, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        await loadData();
+      } else {
+        payload.ID = 'ACT-' + (actionData.length + 1);
+        const sameGroup = actionData.filter(x =>
+          Number(x.Week) === Number(payload.Week) &&
+          String(x.Year || '2026') === String(payload.Year || '2026')
+        );
+        payload.Sort_Order = sameGroup.length + 1;
+        actionData.push(payload);
+        renderAll();
+      }
+
+      btn.disabled = false;
+      btn.textContent = 'บันทึกแผนงาน';
+      e.target.reset();
+      closeModal('addModal');
+    }
+
+    function openConfigModal() {
+      document.getElementById('gasUrlInput').value = GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID') ? '' : GAS_WEB_APP_URL;
+      const modal = document.getElementById('configModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function saveGasUrl() {
+      const url = document.getElementById('gasUrlInput').value.trim();
+      if (url) {
+        localStorage.setItem('RST_ACTION_GAS_URL', url);
+        GAS_WEB_APP_URL = url;
+        closeModal('configModal');
+        loadData();
+      }
+    }
+
+    function closeModal(id) {
+      const modal = document.getElementById(id);
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+  </script>
+</body>
+</html>
