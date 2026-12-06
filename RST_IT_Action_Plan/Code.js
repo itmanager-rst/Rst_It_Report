@@ -10,6 +10,14 @@ const MAP_FILE_ID_PROPERTY = 'RST_NETWORK_MAP_FILE_ID';
 const MAP_META_PROPERTY = 'RST_NETWORK_MAP_META';
 const MAP_MAX_BYTES = 8 * 1024 * 1024;
 
+// Run this function once from the Apps Script editor after adding Drive scopes.
+// Google will display the OAuth consent screen for Google Drive access.
+function authorizeNetworkMapDrive() {
+  const folder = DriveApp.getFolderById(MAP_FOLDER_ID);
+  const file = DriveApp.getFileById(DEFAULT_MAP_FILE_ID);
+  return 'Drive access ready: ' + folder.getName() + ' / ' + file.getName();
+}
+
 // รันฟังก์ชันนี้ 1 ครั้งเพื่อสร้างตารางและข้อมูลตั้งต้น (หากยังไม่มีชีต)
 function setupInitialData() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -249,9 +257,14 @@ function updateNetworkMap(payload) {
   try {
     mapFolder = DriveApp.getFolderById(MAP_FOLDER_ID);
   } catch (err) {
+    const errorText = err && err.toString ? err.toString() : String(err);
+    const needsAuthorization = /อนุญาต|authoriz|permission|scope/i.test(errorText);
     return jsonResponse({
       status: 'error',
-      message: 'Apps Script ไม่มีสิทธิ์เข้าถึงโฟลเดอร์ Image กรุณาตรวจสอบสิทธิ์ของ Folder ID ' + MAP_FOLDER_ID
+      code: needsAuthorization ? 'DRIVE_AUTH_REQUIRED' : 'DRIVE_FOLDER_ACCESS_FAILED',
+      message: needsAuthorization
+        ? 'Apps Script ยังไม่ได้รับสิทธิ์ Google Drive กรุณาเปิด Apps Script แล้ว Run ฟังก์ชัน authorizeNetworkMapDrive หนึ่งครั้ง จากนั้น Deploy เวอร์ชันใหม่'
+        : 'Apps Script เข้าถึงโฟลเดอร์ Image ไม่สำเร็จ: ' + errorText
     });
   }
 
