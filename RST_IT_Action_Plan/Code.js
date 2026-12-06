@@ -4,6 +4,8 @@
  */
 
 const SHEET_NAME = 'ActionPlans';
+const MAP_FOLDER_ID = '1g-azGRuCtxKgxH6NIlmW6P2BbNpDgB9r';
+const DEFAULT_MAP_FILE_ID = '1PQ8as9X7LEuLK657wzNVkwck6PLSZQjI';
 const MAP_FILE_ID_PROPERTY = 'RST_NETWORK_MAP_FILE_ID';
 const MAP_META_PROPERTY = 'RST_NETWORK_MAP_META';
 const MAP_MAX_BYTES = 8 * 1024 * 1024;
@@ -243,7 +245,26 @@ function updateNetworkMap(payload) {
     .replace(/[^a-zA-Z0-9ก-๙ _-]/g, '')
     .trim() || 'RST-Network-Map';
   const timeStamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
-  const file = DriveApp.createFile(Utilities.newBlob(bytes, mimeType, safeName + '-' + timeStamp + '.' + extension));
+  let mapFolder;
+  try {
+    mapFolder = DriveApp.getFolderById(MAP_FOLDER_ID);
+  } catch (err) {
+    return jsonResponse({
+      status: 'error',
+      message: 'Apps Script ไม่มีสิทธิ์เข้าถึงโฟลเดอร์ Image กรุณาตรวจสอบสิทธิ์ของ Folder ID ' + MAP_FOLDER_ID
+    });
+  }
+
+  let file;
+  try {
+    const blob = Utilities.newBlob(bytes, mimeType, safeName + '-' + timeStamp + '.' + extension);
+    file = mapFolder.createFile(blob);
+  } catch (err) {
+    return jsonResponse({
+      status: 'error',
+      message: 'บันทึกไฟล์ลงโฟลเดอร์ Image ไม่สำเร็จ: ' + err.toString()
+    });
+  }
 
   const properties = PropertiesService.getScriptProperties();
   const previousFileId = properties.getProperty(MAP_FILE_ID_PROPERTY);
@@ -270,7 +291,7 @@ function updateNetworkMap(payload) {
 
 function getNetworkMapResponse() {
   const properties = PropertiesService.getScriptProperties();
-  const fileId = properties.getProperty(MAP_FILE_ID_PROPERTY);
+  const fileId = properties.getProperty(MAP_FILE_ID_PROPERTY) || DEFAULT_MAP_FILE_ID;
   if (!fileId) {
     return jsonResponse({ status: 'success', map: null });
   }
@@ -282,6 +303,8 @@ function getNetworkMapResponse() {
     metadata.fileName = metadata.fileName || file.getName();
     metadata.mimeType = metadata.mimeType || blob.getContentType();
     metadata.size = metadata.size || file.getSize();
+    metadata.updatedAt = metadata.updatedAt || Utilities.formatDate(file.getLastUpdated(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss');
+    metadata.note = metadata.note || 'Initial Network map';
     metadata.dataUrl = 'data:' + metadata.mimeType + ';base64,' + Utilities.base64Encode(blob.getBytes());
     return jsonResponse({ status: 'success', map: metadata });
   } catch (err) {
