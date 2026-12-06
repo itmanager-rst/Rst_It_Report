@@ -23,12 +23,76 @@
     @media (max-width: 1024px) {
       .flow-connector::after { display: none; }
     }
+    .network-map-viewport {
+      position: relative;
+      height: min(62vh, 620px);
+      min-height: 380px;
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+      background-color: #e2e8f0;
+      background-image:
+        linear-gradient(45deg, rgba(148, 163, 184, .14) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(148, 163, 184, .14) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, .14) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, .14) 75%);
+      background-size: 28px 28px;
+      background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+    }
+    .network-map-viewport.is-dragging { cursor: grabbing; }
+    .network-map-image {
+      position: absolute;
+      top: 0;
+      left: 0;
+      max-width: none;
+      user-select: none;
+      -webkit-user-drag: none;
+      will-change: transform;
+      transform-origin: 0 0;
+    }
+    .map-control-button {
+      width: 2.35rem;
+      height: 2.35rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid #cbd5e1;
+      border-radius: .7rem;
+      background: rgba(255, 255, 255, .96);
+      color: #334155;
+      box-shadow: 0 5px 16px rgba(15, 23, 42, .1);
+      transition: .18s ease;
+    }
+    .map-control-button:hover { color: #2563eb; border-color: #93c5fd; transform: translateY(-1px); }
+    .network-map-viewport:fullscreen { height: 100vh; min-height: 100vh; border-radius: 0; }
+    .section-nav-link {
+      display: inline-flex;
+      align-items: center;
+      gap: .5rem;
+      flex: 0 0 auto;
+      padding: .62rem .9rem;
+      border-radius: .75rem;
+      color: #64748b;
+      font-size: .82rem;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: .18s ease;
+    }
+    .section-nav-link:hover { color: #1d4ed8; background: #eff6ff; }
+    .section-nav-link.active {
+      color: #fff;
+      background: #2563eb;
+      box-shadow: 0 6px 18px rgba(37, 99, 235, .22);
+    }
+    @media (max-width: 640px) {
+      .network-map-viewport { height: 430px; min-height: 430px; }
+    }
   </style>
 </head>
 <body class="text-slate-800">
 
   <!-- Top Navbar -->
-  <nav class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+  <nav id="topNavbar" class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <div class="bg-blue-600 p-2.5 rounded-xl shadow">
@@ -48,6 +112,9 @@
           <button id="btnYear2027" onclick="setYearFilter('2027')" class="px-2.5 py-1 rounded-md font-medium transition text-slate-300 hover:text-white">ปี 2027</button>
         </div>
 
+        <button onclick="scrollToNetworkMap()" class="bg-blue-500/15 hover:bg-blue-500/25 text-blue-200 px-3 py-1.5 rounded-lg text-sm border border-blue-400/30 transition">
+          <i class="fa-solid fa-map-location-dot mr-1"></i> Network Map
+        </button>
         <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
           <i class="fa-solid fa-circle-notch fa-spin mr-1"></i> กำลังเชื่อมฐานข้อมูล...
         </span>
@@ -64,10 +131,97 @@
     </div>
   </nav>
 
+  <!-- Section Navigation -->
+  <div id="sectionNavigation" class="sticky top-[68px] z-20 border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <button type="button" class="section-nav-link" data-nav-target="dashboardSection" onclick="scrollToSection('dashboardSection')">
+        <i class="fa-solid fa-chart-pie"></i> Dashboard
+      </button>
+      <button type="button" class="section-nav-link active" data-nav-target="networkMapSection" onclick="scrollToSection('networkMapSection')">
+        <i class="fa-solid fa-map-location-dot"></i> Network Map
+      </button>
+      <button type="button" class="section-nav-link" data-nav-target="weeklyFlowSection" onclick="scrollToSection('weeklyFlowSection')">
+        <i class="fa-solid fa-timeline"></i> Weekly Flow
+      </button>
+      <button type="button" class="section-nav-link" data-nav-target="analysisSection" onclick="scrollToSection('analysisSection')">
+        <i class="fa-solid fa-magnifying-glass-chart"></i> Analysis
+      </button>
+      <span class="ml-auto hidden items-center gap-2 pl-4 text-[11px] text-slate-400 lg:flex">
+        <i class="fa-solid fa-compass text-blue-500"></i> RST IT Management
+      </span>
+    </div>
+  </div>
+
   <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
 
+    <!-- Interactive RST Network Map -->
+    <section id="networkMapSection" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm scroll-mt-36">
+      <div class="relative overflow-hidden bg-slate-950 px-5 py-5 text-white sm:px-6">
+        <div class="absolute -right-14 -top-24 h-56 w-56 rounded-full bg-blue-500/20 blur-3xl"></div>
+        <div class="absolute right-40 top-10 h-24 w-24 rounded-full bg-cyan-400/10 blur-2xl"></div>
+        <div class="relative flex flex-wrap items-start justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-blue-400/30 bg-blue-500/15 text-blue-300">
+              <i class="fa-solid fa-network-wired text-xl"></i>
+            </div>
+            <div>
+              <div class="mb-1 flex flex-wrap items-center gap-2">
+                <h2 class="text-lg font-bold sm:text-xl">RST Network Infrastructure Map</h2>
+                <span class="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">Live overview</span>
+              </div>
+              <p class="max-w-2xl text-sm text-slate-300">แผนผังโครงสร้างเครือข่าย จุดกระจายสัญญาณ และอุปกรณ์สำคัญภายในพื้นที่ RST</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+            <span id="networkMapDimensions" class="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5"><i class="fa-regular fa-image mr-1.5 text-blue-300"></i>6,230 × 1,966 px</span>
+            <span id="networkMapUpdatedAt" class="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5"><i class="fa-regular fa-clock mr-1.5 text-blue-300"></i>อัปเดต 6 ธ.ค. 2026</span>
+            <button type="button" onclick="openNetworkMapUpdateModal()" class="rounded-lg border border-blue-400/30 bg-blue-500/15 px-3 py-1.5 font-semibold text-blue-200 transition hover:bg-blue-500/25 hover:text-white">
+              <i class="fa-solid fa-pen-to-square mr-1.5"></i>อัปเดตแผนผัง
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-slate-600">
+            <span class="flex items-center gap-2"><span class="h-1 w-7 rounded-full bg-red-600"></span>สาย LAN หลัก</span>
+            <span class="flex items-center gap-2"><span class="h-1 w-7 rounded-full bg-yellow-400"></span>สาย Router Wi-Fi</span>
+            <span class="flex items-center gap-2"><span class="h-1 w-7 rounded-full bg-cyan-500"></span>สาย CC COM</span>
+            <span class="flex items-center gap-2"><span class="h-1 w-7 rounded-full bg-emerald-600"></span>สาย LAN เดิม</span>
+          </div>
+          <p class="text-[11px] text-slate-500"><i class="fa-solid fa-hand-pointer mr-1 text-blue-500"></i>ลากเพื่อเลื่อน • หมุนล้อเมาส์เพื่อซูม</p>
+        </div>
+      </div>
+
+      <div class="relative p-3 sm:p-4">
+        <div id="networkMapViewport" class="network-map-viewport rounded-xl border border-slate-300 shadow-inner" aria-label="แผนผังเครือข่าย RST แบบโต้ตอบ">
+          <img id="networkMapImage" class="network-map-image" src="assets/rst-network-map.jpg" alt="RST Network Infrastructure Map" draggable="false">
+
+          <div class="absolute right-3 top-3 z-10 flex flex-col gap-2">
+            <button type="button" class="map-control-button" onclick="zoomNetworkMap(1.25)" title="ซูมเข้า" aria-label="ซูมเข้า"><i class="fa-solid fa-plus"></i></button>
+            <button type="button" class="map-control-button" onclick="zoomNetworkMap(0.8)" title="ซูมออก" aria-label="ซูมออก"><i class="fa-solid fa-minus"></i></button>
+            <button type="button" class="map-control-button" onclick="resetNetworkMap()" title="พอดีหน้าจอ" aria-label="แสดงแผนผังพอดีหน้าจอ"><i class="fa-solid fa-arrows-to-circle"></i></button>
+            <button type="button" class="map-control-button" onclick="toggleNetworkMapFullscreen()" title="เต็มหน้าจอ" aria-label="เปิดเต็มหน้าจอ"><i class="fa-solid fa-expand"></i></button>
+          </div>
+
+          <div class="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-lg border border-white/70 bg-slate-950/80 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur">
+            <i class="fa-solid fa-magnifying-glass text-blue-300"></i>
+            <span id="networkMapZoomLabel">100%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3 text-xs text-slate-500 sm:px-6">
+        <span><i class="fa-solid fa-circle-info mr-1.5 text-blue-500"></i>ใช้สำหรับตรวจสอบเส้นทาง Network และตำแหน่งอุปกรณ์ในภาพรวม</span>
+        <a id="networkMapDownload" href="assets/rst-network-map.jpg" download="RST-Network-Map.jpg" class="font-semibold text-blue-600 transition hover:text-blue-700">
+          <i class="fa-solid fa-download mr-1"></i>ดาวน์โหลดต้นฉบับ
+        </a>
+      </div>
+    </section>
+
     <!-- Shopee / Lazada Style Flow Progress Tracker -->
-    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+    <section id="dashboardSection" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 scroll-mt-36">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
         <div>
           <span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-700">
@@ -142,7 +296,7 @@
     </div>
 
     <!-- Weekly Flow Board (4 Columns) -->
-    <section>
+    <section id="weeklyFlowSection" class="scroll-mt-36">
       <div class="flex items-center justify-between mb-3">
         <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
           <i class="fa-solid fa-timeline text-blue-600"></i> Flow การดำเนินงานรายสัปดาห์ (คลิกที่การ์ดเพื่ออัปเดตสถานะและบันทึกเหตุผล)
@@ -161,7 +315,7 @@
     </section>
 
     <!-- Root Cause / Lesson Learned Summary Table -->
-    <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+    <section id="analysisSection" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-36">
       <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
         <div>
           <h3 class="font-bold text-slate-800 text-base">
@@ -335,6 +489,52 @@
     </div>
   </div>
 
+  <!-- Modal: Update Network Map -->
+  <div id="networkMapUpdateModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div class="flex items-center justify-between bg-slate-950 px-5 py-4 text-white">
+        <div>
+          <h3 class="font-bold"><i class="fa-solid fa-map-location-dot mr-2 text-blue-400"></i>อัปเดต Network Map</h3>
+          <p class="mt-0.5 text-xs text-slate-400">เปลี่ยนแผนผังได้จากหน้าเว็บโดยไม่ต้องแก้ไขโค้ด</p>
+        </div>
+        <button type="button" onclick="closeModal('networkMapUpdateModal')" class="text-slate-400 transition hover:text-white" aria-label="ปิด"><i class="fa-solid fa-xmark text-xl"></i></button>
+      </div>
+
+      <form id="networkMapUpdateForm" onsubmit="submitNetworkMapUpdate(event)" class="space-y-4 p-5">
+        <label id="networkMapDropZone" class="group block cursor-pointer rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center transition hover:border-blue-400 hover:bg-blue-50/60">
+          <input id="networkMapFileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" onchange="previewNetworkMapFile(event)" required>
+          <div id="networkMapEmptyPreview">
+            <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-100 text-blue-600 transition group-hover:scale-105">
+              <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
+            </div>
+            <p class="mt-3 text-sm font-semibold text-slate-700">คลิกเพื่อเลือกแผนผังฉบับใหม่</p>
+            <p class="mt-1 text-xs text-slate-500">รองรับ JPG, PNG หรือ WEBP ขนาดไม่เกิน 8 MB</p>
+          </div>
+          <div id="networkMapPreviewPanel" class="hidden">
+            <img id="networkMapUploadPreview" class="mx-auto max-h-56 rounded-lg border border-slate-200 bg-white object-contain shadow-sm" alt="ตัวอย่าง Network map ใหม่">
+            <p id="networkMapFileDetails" class="mt-3 text-xs font-medium text-slate-600"></p>
+          </div>
+        </label>
+
+        <div>
+          <label for="networkMapUpdateNote" class="mb-1 block text-xs font-semibold text-slate-700">รายละเอียดการแก้ไข <span class="font-normal text-slate-400">(ไม่บังคับ)</span></label>
+          <textarea id="networkMapUpdateNote" rows="3" maxlength="500" placeholder="เช่น เพิ่ม Router ห้องบัญชี และแก้เส้นทางสาย LAN หลัก" class="w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"></textarea>
+        </div>
+
+        <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <i class="fa-solid fa-triangle-exclamation mr-1.5"></i>เมื่อบันทึกแล้ว ระบบจะแสดงแผนผังใหม่นี้กับผู้ใช้งานทุกเครื่อง
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4">
+          <button type="button" onclick="closeModal('networkMapUpdateModal')" class="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100">ยกเลิก</button>
+          <button id="btnSaveNetworkMap" type="submit" class="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
+            <i class="fa-solid fa-floppy-disk mr-1.5"></i>บันทึกแผนผังใหม่
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script>
     const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyLehZC-pjFwqi6VdZq0FDtGpyOFpHEf8OCkY5YGvDW-KOilYLCzFbSiBaQ80oszABLaQ/exec";
     
@@ -342,6 +542,8 @@
     let actionData = [];
     let currentYearFilter = 'ALL';
     let reorderQueue = Promise.resolve();
+    const networkMapState = { scale: 1, baseScale: 1, x: 0, y: 0, dragging: false, pointerX: 0, pointerY: 0 };
+    let networkMapUploadData = '';
 
     // ข้อมูลตั้งต้น (ครอบคลุมแผน 2026 และแผนปี 2027)
     const INITIAL_SEED_DATA = [
@@ -366,8 +568,295 @@
     ];
 
     window.addEventListener('DOMContentLoaded', () => {
+      initializeSectionNavigation();
+      initializeNetworkMap();
+      loadNetworkMapFromServer();
       loadData();
     });
+
+    function initializeNetworkMap() {
+      const viewport = document.getElementById('networkMapViewport');
+      const image = document.getElementById('networkMapImage');
+      if (!viewport || !image) return;
+
+      if (image.complete) resetNetworkMap();
+      else image.addEventListener('load', resetNetworkMap, { once: true });
+
+      viewport.addEventListener('wheel', event => {
+        event.preventDefault();
+        const rect = viewport.getBoundingClientRect();
+        zoomNetworkMap(event.deltaY < 0 ? 1.12 : 0.89, event.clientX - rect.left, event.clientY - rect.top);
+      }, { passive: false });
+
+      viewport.addEventListener('pointerdown', event => {
+        if (event.target.closest('button')) return;
+        networkMapState.dragging = true;
+        networkMapState.pointerX = event.clientX;
+        networkMapState.pointerY = event.clientY;
+        viewport.classList.add('is-dragging');
+        viewport.setPointerCapture(event.pointerId);
+      });
+
+      viewport.addEventListener('pointermove', event => {
+        if (!networkMapState.dragging) return;
+        networkMapState.x += event.clientX - networkMapState.pointerX;
+        networkMapState.y += event.clientY - networkMapState.pointerY;
+        networkMapState.pointerX = event.clientX;
+        networkMapState.pointerY = event.clientY;
+        renderNetworkMapTransform();
+      });
+
+      const stopDragging = () => {
+        networkMapState.dragging = false;
+        viewport.classList.remove('is-dragging');
+      };
+      viewport.addEventListener('pointerup', stopDragging);
+      viewport.addEventListener('pointercancel', stopDragging);
+      viewport.addEventListener('dblclick', event => {
+        const rect = viewport.getBoundingClientRect();
+        zoomNetworkMap(1.5, event.clientX - rect.left, event.clientY - rect.top);
+      });
+
+      document.addEventListener('fullscreenchange', () => setTimeout(resetNetworkMap, 80));
+      window.addEventListener('resize', debounceNetworkMapReset);
+    }
+
+    async function loadNetworkMapFromServer() {
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) return;
+      try {
+        const separator = GAS_WEB_APP_URL.includes('?') ? '&' : '?';
+        const response = await fetch(`${GAS_WEB_APP_URL}${separator}action=getNetworkMap&_=${Date.now()}`);
+        const result = await response.json();
+        if (result.status === 'success' && result.map && result.map.dataUrl) {
+          applyNetworkMapSource(result.map.dataUrl, result.map);
+        }
+      } catch (error) {
+        console.warn('Using bundled Network map:', error);
+      }
+    }
+
+    function applyNetworkMapSource(source, metadata = {}) {
+      const image = document.getElementById('networkMapImage');
+      const download = document.getElementById('networkMapDownload');
+      if (!image) return;
+      image.onload = () => {
+        updateNetworkMapMetadata(image, metadata);
+        resetNetworkMap();
+      };
+      image.src = source;
+      if (download) {
+        download.href = source;
+        download.download = metadata.fileName || 'RST-Network-Map.jpg';
+      }
+    }
+
+    function updateNetworkMapMetadata(image, metadata = {}) {
+      const dimensions = document.getElementById('networkMapDimensions');
+      const updatedAt = document.getElementById('networkMapUpdatedAt');
+      if (dimensions && image.naturalWidth) {
+        dimensions.innerHTML = `<i class="fa-regular fa-image mr-1.5 text-blue-300"></i>${image.naturalWidth.toLocaleString()} × ${image.naturalHeight.toLocaleString()} px`;
+      }
+      if (updatedAt && metadata.updatedAt) {
+        const date = new Date(String(metadata.updatedAt).replace(' ', 'T'));
+        const label = Number.isNaN(date.getTime())
+          ? metadata.updatedAt
+          : new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+        updatedAt.innerHTML = `<i class="fa-regular fa-clock mr-1.5 text-blue-300"></i>อัปเดต ${label}`;
+        updatedAt.title = metadata.note || '';
+      }
+    }
+
+    function openNetworkMapUpdateModal() {
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        alert('กรุณาตั้งค่า Google Apps Script Web App URL ก่อนอัปเดตแผนผัง');
+        openConfigModal();
+        return;
+      }
+      resetNetworkMapUpdateForm();
+      const modal = document.getElementById('networkMapUpdateModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function resetNetworkMapUpdateForm() {
+      document.getElementById('networkMapUpdateForm')?.reset();
+      document.getElementById('networkMapEmptyPreview')?.classList.remove('hidden');
+      document.getElementById('networkMapPreviewPanel')?.classList.add('hidden');
+      const preview = document.getElementById('networkMapUploadPreview');
+      if (preview) preview.removeAttribute('src');
+      networkMapUploadData = '';
+    }
+
+    function previewNetworkMapFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!allowedTypes.includes(file.type)) {
+        alert('รองรับเฉพาะไฟล์ JPG, PNG หรือ WEBP');
+        resetNetworkMapUpdateForm();
+        return;
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        alert('ไฟล์มีขนาดเกิน 8 MB กรุณาลดขนาดไฟล์ก่อนอัปโหลด');
+        resetNetworkMapUpdateForm();
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        networkMapUploadData = String(reader.result || '');
+        const preview = document.getElementById('networkMapUploadPreview');
+        preview.src = networkMapUploadData;
+        preview.onload = () => {
+          document.getElementById('networkMapFileDetails').textContent =
+            `${file.name} • ${(file.size / 1024 / 1024).toFixed(2)} MB • ${preview.naturalWidth.toLocaleString()} × ${preview.naturalHeight.toLocaleString()} px`;
+        };
+        document.getElementById('networkMapEmptyPreview').classList.add('hidden');
+        document.getElementById('networkMapPreviewPanel').classList.remove('hidden');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function submitNetworkMapUpdate(event) {
+      event.preventDefault();
+      const fileInput = document.getElementById('networkMapFileInput');
+      const file = fileInput.files && fileInput.files[0];
+      if (!file || !networkMapUploadData) {
+        alert('กรุณาเลือกไฟล์แผนผังใหม่');
+        return;
+      }
+
+      const button = document.getElementById('btnSaveNetworkMap');
+      const originalHtml = button.innerHTML;
+      button.disabled = true;
+      button.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>กำลังอัปโหลด...';
+      try {
+        const response = await fetch(GAS_WEB_APP_URL, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'updateNetworkMap',
+            fileName: file.name,
+            fileData: networkMapUploadData,
+            note: document.getElementById('networkMapUpdateNote').value.trim()
+          })
+        });
+        const result = await response.json();
+        if (result.status !== 'success') throw new Error(result.message || 'อัปเดตแผนผังไม่สำเร็จ');
+
+        applyNetworkMapSource(networkMapUploadData, result.map || {});
+        closeModal('networkMapUpdateModal');
+        alert('อัปเดต Network map เรียบร้อยแล้ว');
+      } catch (error) {
+        alert('อัปเดตแผนผังไม่สำเร็จ: ' + error.message);
+      } finally {
+        button.disabled = false;
+        button.innerHTML = originalHtml;
+      }
+    }
+
+    let networkMapResizeTimer;
+    function debounceNetworkMapReset() {
+      clearTimeout(networkMapResizeTimer);
+      networkMapResizeTimer = setTimeout(resetNetworkMap, 180);
+    }
+
+    function renderNetworkMapTransform() {
+      const image = document.getElementById('networkMapImage');
+      const label = document.getElementById('networkMapZoomLabel');
+      if (!image) return;
+      image.style.transform = `translate(${networkMapState.x}px, ${networkMapState.y}px) scale(${networkMapState.scale})`;
+      if (label) label.textContent = `${Math.round((networkMapState.scale / networkMapState.baseScale) * 100)}%`;
+    }
+
+    function resetNetworkMap() {
+      const viewport = document.getElementById('networkMapViewport');
+      const image = document.getElementById('networkMapImage');
+      if (!viewport || !image || !image.naturalWidth) return;
+      const padding = 18;
+      const availableWidth = Math.max(viewport.clientWidth - padding * 2, 1);
+      const availableHeight = Math.max(viewport.clientHeight - padding * 2, 1);
+      networkMapState.baseScale = Math.min(availableWidth / image.naturalWidth, availableHeight / image.naturalHeight);
+      networkMapState.scale = networkMapState.baseScale;
+      networkMapState.x = (viewport.clientWidth - image.naturalWidth * networkMapState.scale) / 2;
+      networkMapState.y = (viewport.clientHeight - image.naturalHeight * networkMapState.scale) / 2;
+      renderNetworkMapTransform();
+    }
+
+    function zoomNetworkMap(factor, anchorX, anchorY) {
+      const viewport = document.getElementById('networkMapViewport');
+      if (!viewport) return;
+      const focusX = Number.isFinite(anchorX) ? anchorX : viewport.clientWidth / 2;
+      const focusY = Number.isFinite(anchorY) ? anchorY : viewport.clientHeight / 2;
+      const previousScale = networkMapState.scale;
+      const minScale = networkMapState.baseScale * 0.8;
+      const maxScale = networkMapState.baseScale * 8;
+      const nextScale = Math.min(maxScale, Math.max(minScale, previousScale * factor));
+      const ratio = nextScale / previousScale;
+      networkMapState.x = focusX - (focusX - networkMapState.x) * ratio;
+      networkMapState.y = focusY - (focusY - networkMapState.y) * ratio;
+      networkMapState.scale = nextScale;
+      renderNetworkMapTransform();
+    }
+
+    function toggleNetworkMapFullscreen() {
+      const viewport = document.getElementById('networkMapViewport');
+      if (!viewport) return;
+      if (document.fullscreenElement) document.exitFullscreen();
+      else viewport.requestFullscreen().catch(() => {});
+    }
+
+    function scrollToNetworkMap() {
+      scrollToSection('networkMapSection');
+    }
+
+    function initializeSectionNavigation() {
+      syncStickyMenuOffset();
+      updateActiveSectionMenu();
+      let ticking = false;
+      window.addEventListener('scroll', () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => {
+          updateActiveSectionMenu();
+          ticking = false;
+        });
+      }, { passive: true });
+      window.addEventListener('resize', syncStickyMenuOffset);
+    }
+
+    function syncStickyMenuOffset() {
+      const navbar = document.getElementById('topNavbar');
+      const menu = document.getElementById('sectionNavigation');
+      if (navbar && menu) menu.style.top = `${navbar.offsetHeight}px`;
+    }
+
+    function scrollToSection(sectionId) {
+      const section = document.getElementById(sectionId);
+      if (!section) return;
+      const offset = (document.getElementById('topNavbar')?.offsetHeight || 0)
+        + (document.getElementById('sectionNavigation')?.offsetHeight || 0) + 16;
+      const targetTop = section.getBoundingClientRect().top + window.scrollY - offset;
+      window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+      setActiveSectionMenu(sectionId);
+    }
+
+    function setActiveSectionMenu(sectionId) {
+      document.querySelectorAll('[data-nav-target]').forEach(button => {
+        button.classList.toggle('active', button.dataset.navTarget === sectionId);
+      });
+    }
+
+    function updateActiveSectionMenu() {
+      const ids = ['networkMapSection', 'dashboardSection', 'weeklyFlowSection', 'analysisSection'];
+      const headerOffset = (document.getElementById('topNavbar')?.offsetHeight || 0)
+        + (document.getElementById('sectionNavigation')?.offsetHeight || 0) + 28;
+      let activeId = ids[0];
+      ids.forEach(id => {
+        const section = document.getElementById(id);
+        if (section && section.getBoundingClientRect().top <= headerOffset) activeId = id;
+      });
+      setActiveSectionMenu(activeId);
+    }
 
     function setYearFilter(yr) {
       currentYearFilter = yr;

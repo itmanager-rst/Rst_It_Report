@@ -4,6 +4,9 @@
  */
 
 const SHEET_NAME = 'ActionPlans';
+const MAP_FILE_ID_PROPERTY = 'RST_NETWORK_MAP_FILE_ID';
+const MAP_META_PROPERTY = 'RST_NETWORK_MAP_META';
+const MAP_MAX_BYTES = 8 * 1024 * 1024;
 
 // รันฟังก์ชันนี้ 1 ครั้งเพื่อสร้างตารางและข้อมูลตั้งต้น (หากยังไม่มีชีต)
 function setupInitialData() {
@@ -76,6 +79,10 @@ function ensureSortOrderColumn(sheet) {
 // ดึงข้อมูลทั้งหมดไปแสดงบนหน้าเว็บ
 function doGet(e) {
   try {
+    if (e && e.parameter && e.parameter.action === 'getNetworkMap') {
+      return getNetworkMapResponse();
+    }
+
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     let sheet = ss.getSheetByName(SHEET_NAME);
     if (!sheet) {
@@ -118,6 +125,10 @@ function doPost(e) {
     lock.waitLock(10000);
 
     const payload = JSON.parse(e.postData.contents);
+    if (payload.action === 'updateNetworkMap') {
+      return updateNetworkMap(payload);
+    }
+
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(SHEET_NAME);
     ensureSortOrderColumn(sheet);
@@ -210,6 +221,71 @@ function doPost(e) {
     return jsonResponse({ status: 'error', message: err.toString() });
   } finally {
     lock.releaseLock();
+  }
+}
+
+function updateNetworkMap(payload) {
+  const dataUrl = String(payload.fileData || '');
+  const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) {
+    return jsonResponse({ status: 'error', message: 'รองรับเฉพาะไฟล์ JPG, PNG หรือ WEBP' });
+  }
+
+  const mimeType = match[1];
+  const bytes = Utilities.base64Decode(match[2]);
+  if (!bytes.length || bytes.length > MAP_MAX_BYTES) {
+    return jsonResponse({ status: 'error', message: 'ไฟล์ต้องมีขนาดไม่เกิน 8 MB' });
+  }
+
+  const extension = mimeType === 'image/png' ? 'png' : (mimeType === 'image/webp' ? 'webp' : 'jpg');
+  const safeName = String(payload.fileName || 'RST-Network-Map')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9ก-๙ _-]/g, '')
+    .trim() || 'RST-Network-Map';
+  const timeStamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
+  const file = DriveApp.createFile(Utilities.newBlob(bytes, mimeType, safeName + '-' + timeStamp + '.' + extension));
+
+  const properties = PropertiesService.getScriptProperties();
+  const previousFileId = properties.getProperty(MAP_FILE_ID_PROPERTY);
+  const updatedAt = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss');
+  const metadata = {
+    fileName: file.getName(),
+    mimeType: mimeType,
+    size: bytes.length,
+    updatedAt: updatedAt,
+    note: String(payload.note || '').slice(0, 500)
+  };
+
+  properties.setProperty(MAP_FILE_ID_PROPERTY, file.getId());
+  properties.setProperty(MAP_META_PROPERTY, JSON.stringify(metadata));
+
+  if (previousFileId && previousFileId !== file.getId()) {
+    try {
+      DriveApp.getFileById(previousFileId).setTrashed(true);
+    } catch (ignored) {}
+  }
+
+  return jsonResponse({ status: 'success', message: 'Network map updated', map: metadata });
+}
+
+function getNetworkMapResponse() {
+  const properties = PropertiesService.getScriptProperties();
+  const fileId = properties.getProperty(MAP_FILE_ID_PROPERTY);
+  if (!fileId) {
+    return jsonResponse({ status: 'success', map: null });
+  }
+
+  try {
+    const file = DriveApp.getFileById(fileId);
+    const blob = file.getBlob();
+    const metadata = JSON.parse(properties.getProperty(MAP_META_PROPERTY) || '{}');
+    metadata.fileName = metadata.fileName || file.getName();
+    metadata.mimeType = metadata.mimeType || blob.getContentType();
+    metadata.size = metadata.size || file.getSize();
+    metadata.dataUrl = 'data:' + metadata.mimeType + ';base64,' + Utilities.base64Encode(blob.getBytes());
+    return jsonResponse({ status: 'success', map: metadata });
+  } catch (err) {
+    return jsonResponse({ status: 'error', message: 'ไม่สามารถอ่านไฟล์ Network map: ' + err.toString() });
   }
 }
 
