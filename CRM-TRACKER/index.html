@@ -7089,6 +7089,14 @@
         .rpp .psr-legend { font-size: 8.5px; margin-top: 4px; line-height: 1.4; }
         .rpp .psr-h2 { border-left: 4px solid #000; padding-left: 6px; break-after: avoid; page-break-after: avoid; }
         .rpp thead { display: table-header-group; }
+        /* (r77) ใบรายชื่อลูกค้าใหม่ที่เซลล์เพิ่มเอง */
+        .sdr-print-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+        .sdr-print-bar .sdr-print-btns .btn { margin-left: 0; }
+        .psr-table td.psr-l, .psr-table th.psr-l { text-align: left; }
+        .psr-table td.psr-wrap { text-align: left; white-space: normal; word-break: break-word; }
+        .psr-table.pnc-table td { vertical-align: top; }
+        .psr-table tr.pnc-day td { background: #f1f5f9; font-weight: 700; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .pnc-warn { font-size: 10px; color: #b91c1c; margin: 2px 0 6px; }
         .psr-sign { display: flex; justify-content: space-around; margin-top: 22px; font-size: 11px; line-height: 2; text-align: center; page-break-inside: avoid; }
         @media print {
             body.print-sdr > *:not(#print-sdr-area) { display: none !important; }
@@ -7244,7 +7252,10 @@
                     <label>เซลล์</label>
                     <select id="sdr-print-person" class="form-control"><option value="">ทุกคน (ภาพรวมทีม + แยกรายคน)</option></select>
                     <label class="sdr-print-check"><input type="checkbox" id="sdr-print-pagebreak" checked> ขึ้นหน้าใหม่ทุกคน</label>
-                    <button type="button" class="btn btn-primary" id="btn-sdr-print" onclick="sdrPrintDaily()">🖨️ พิมพ์สรุปรายวัน</button>
+                    <div class="sdr-print-btns">
+                        <button type="button" class="btn btn-primary" id="btn-sdr-print" onclick="sdrPrintDaily()">🖨️ พิมพ์สรุปรายวัน</button>
+                        <button type="button" class="btn btn-secondary" id="btn-sdr-print-new" onclick="sdrPrintNewCustomers()" title="รายชื่อลูกค้าที่เซลล์เพิ่มเองตามช่วงวันที่และเซลล์ที่เลือก (ไม่รวม ManyChat / นำเข้า Excel)">📋 พิมพ์รายชื่อลูกค้าใหม่</button>
+                    </div>
                 </div>
                 <div class="bi-section-title">🏆 สรุปรวมรายคน (กดหัวคอลัมน์เพื่อเรียง · 🏅 = สูงสุดในคอลัมน์นั้น · กดตัวเลขเพื่อดูรายชื่อ)</div>
                 <div class="table-responsive" style="max-height:45vh; margin-top:6px;" id="sdr-summary"></div>
@@ -7524,6 +7535,136 @@
             })
             .catch(err => alert('❌ โหลดข้อมูลสำหรับพิมพ์ไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')))
             .finally(() => { sdrPrintBusy = false; btn.disabled = false; btn.innerHTML = oldHtml; });
+        }
+        /* ---------- (r77) 📋 พิมพ์รายชื่อลูกค้าใหม่ที่เซลล์เพิ่มเอง (รายวัน) ----------
+           ใช้ช่วงวันที่ / เซลล์ / "ขึ้นหน้าใหม่ทุกคน" ชุดเดียวกับแถบพิมพ์สรุปรายวัน
+           ดึงรายชื่อจาก action 'getSalesMetricDetail' metric 'added' (กติกาเดียวกับคอลัมน์ "ลูกค้าใหม่ (เพิ่มเอง)":
+           ผู้บันทึก = created_by ตามวันที่สร้างจริง ไม่รวม ManyChat และ "นำเข้า Excel") — ไม่ต้องแก้ Code.gs
+           ได้สูงสุด 500 รายต่อครั้ง (ถ้าเกินจะมีข้อความเตือนบนใบพิมพ์) */
+        let sdrPrintNewBusy = false;
+        function sdrPrintNewCustomers() {
+            if (sdrPrintNewBusy) return;
+            const r = sdrPrintRangeDates_(sdrPrintRange);
+            const person = document.getElementById('sdr-print-person').value;
+            const btn = document.getElementById('btn-sdr-print-new');
+            const oldHtml = btn.innerHTML;
+            sdrPrintNewBusy = true; btn.disabled = true; btn.innerHTML = '⏳ กำลังโหลดรายชื่อ...';
+            fetch(WEB_APP_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'getSalesMetricDetail', payload: { startDate: r.start, endDate: r.end, metric: 'added', person: person || '' } })
+            })
+            .then(res => res.json())
+            .then(res => {
+                if (!res || !res.success) throw new Error((res && res.message) || 'ไม่ได้รับข้อมูล');
+                sdrPrintNewRender_(res, r, person);
+            })
+            .catch(err => alert('❌ โหลดรายชื่อลูกค้าใหม่ไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')))
+            .finally(() => { sdrPrintNewBusy = false; btn.disabled = false; btn.innerHTML = oldHtml; });
+        }
+        function sdrPrintNewAddress_(x) {
+            const parts = [];
+            if (x.addressno) parts.push(String(x.addressno));
+            if (x.moo) parts.push('ม.' + x.moo);
+            if (x.village) parts.push('บ.' + x.village);
+            if (x.subdistrict) parts.push('ต.' + x.subdistrict);
+            if (x.district) parts.push('อ.' + x.district);
+            if (x.province) parts.push('จ.' + x.province);
+            return parts.join(' ');
+        }
+        function sdrPrintNewRender_(res, reqRange, onlyPerson) {
+            const range = res.range || { startDate: reqRange.start, endDate: reqRange.end };
+            const days = sdrDaysInRange_(range.startDate, range.endDate);
+            const single = days.length === 1;
+            const pageBreak = document.getElementById('sdr-print-pagebreak').checked;
+            const rows = (res.rows || []).slice();
+            const rangeTxt = single ? sdrPrintDayLabel_(days[0]) : `${sdrPrintDayLabel_(days[0])} ถึง ${sdrPrintDayLabel_(days[days.length - 1])}`;
+            const rangeName = single ? 'ประจำวัน' : (SDR_PRINT_RANGE_NAMES[sdrPrintRange] || '');
+            const printedAt = new Date().toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const warn = res.truncated ? '<div class="pnc-warn">⚠️ รายชื่อเกิน 500 ราย แสดงเฉพาะ 500 รายล่าสุด — เลือกช่วงวันที่สั้นลงหรือเลือกทีละเซลล์เพื่อให้ได้ครบ</div>' : '';
+            const head = (title, sub) => `<div class="psr-head"><div class="psr-title">${escapeHtml(title)}</div>` +
+                `<div class="psr-sub">ช่วงวันที่ ${escapeHtml(rangeTxt)}${sub ? ' · ' + sub : ''}</div>` +
+                `<div class="psr-meta">พิมพ์โดย ${escapeHtml(currentUserDisplayLabel_() || '-')} · ${escapeHtml(printedAt)} · ข้อมูลอาจตามหลังการบันทึกจริงประมาณ 15 นาที</div></div>${warn}`;
+            const sign = `<div class="psr-sign"><div>ลงชื่อ ........................................ เซลล์<br>วันที่ ........./........./.........</div>` +
+                `<div>ลงชื่อ ........................................ หัวหน้า / ผู้ตรวจ<br>วันที่ ........./........./.........</div></div>`;
+            const legend = '<div class="psr-legend">ลูกค้าใหม่ = ลูกค้าที่เซลล์เพิ่มเข้าระบบเอง นับตามวันที่สร้างจริง (ไม่รวมลีดจาก ManyChat และรายการ "นำเข้า Excel") · ' +
+                'สถานะ = สถานะปัจจุบันของลูกค้า · ช่องทาง = ลูกค้ามาจากช่องทางไหน</div>';
+
+            // จัดกลุ่ม เซลล์ → รายชื่อ (เรียงวันที่เก่า → ใหม่)
+            const byPerson = {};
+            rows.forEach(x => { const p = x.metricPerson || '(ไม่ระบุผู้บันทึก)'; (byPerson[p] || (byPerson[p] = [])).push(x); });
+            Object.keys(byPerson).forEach(p => byPerson[p].sort((a, b) => String(a.metricDate || '').localeCompare(String(b.metricDate || ''))));
+            const names = Object.keys(byPerson).sort((a, b) => byPerson[b].length - byPerson[a].length || String(a).localeCompare(String(b), 'th'));
+
+            const listTable = list => {
+                let html = '<table class="psr-table pnc-table"><thead><tr><th class="psr-l" style="width:26px;">#</th>' +
+                    '<th class="psr-l">ชื่อ - นามสกุล</th><th class="psr-l">เบอร์โทร</th><th class="psr-l">ที่อยู่</th><th class="psr-l">สถานะ</th>' +
+                    '<th class="psr-l">กลุ่มลูกค้า</th><th class="psr-l">ช่องทาง</th><th class="psr-l">สินค้าที่สนใจ</th><th class="psr-l">หมายเหตุ</th></tr></thead><tbody>';
+                const colCount = 9;
+                let curDay = null, n = 0;
+                list.forEach(x => {
+                    if (!single && x.metricDate !== curDay) {
+                        curDay = x.metricDate;
+                        const cnt = list.filter(y => y.metricDate === curDay).length;
+                        html += `<tr class="pnc-day"><td colspan="${colCount}">📅 ${escapeHtml(sdrPrintDayLabel_(curDay))} — ${cnt.toLocaleString()} ราย</td></tr>`;
+                    }
+                    n++;
+                    const prod = getRowProductParts(x);
+                    const prodTxt = [prod.category, prod.model].filter(v => v && v !== '-').join(' ') || '-';
+                    const grp = [x.customerGroup, x.customerGroupDetail].filter(Boolean).join(' · ') || '-';
+                    html += `<tr><td class="psr-l">${n}</td>` +
+                        `<td class="psr-wrap">${escapeHtml(x.name || '-')}</td><td class="psr-l">${escapeHtml(x.phone || '-')}</td>` +
+                        `<td class="psr-wrap" style="min-width:150px;">${escapeHtml(sdrPrintNewAddress_(x) || '-')}</td><td class="psr-l">${escapeHtml(x.type || '-')}</td>` +
+                        `<td class="psr-wrap">${escapeHtml(grp)}</td><td class="psr-wrap">${escapeHtml(leadSourceText_(x) || '-')}</td>` +
+                        `<td class="psr-wrap">${escapeHtml(prodTxt)}</td><td class="psr-wrap" style="min-width:140px;">${escapeHtml(reorderDupNote_(x.metricNote || x.remark) || '')}</td></tr>`;
+                });
+                return html + '</tbody></table>';
+            };
+
+            const sections = [];
+            if (!onlyPerson) {
+                if (!rows.length) { alert('ไม่มีลูกค้าใหม่ที่เซลล์เพิ่มเองในช่วงวันที่นี้'); return; }
+                // หน้าสรุปทีม: จำนวนลูกค้าใหม่ต่อเซลล์ (หลายวัน = แยกรายวันด้วย)
+                const cnt = (p, d) => byPerson[p].filter(x => !d || x.metricDate === d).length;
+                const showDays = !single && days.length <= 10;
+                let tbl = '<table class="psr-table"><thead><tr><th class="psr-l">#</th><th class="psr-l">เซลล์</th>' +
+                    (showDays ? days.map(d => `<th>${escapeHtml(sdrPrintDayLabel_(d))}</th>`).join('') : '') + '<th>ลูกค้าใหม่ (ราย)</th></tr></thead><tbody>' +
+                    names.map((p, i) => `<tr><td class="psr-l">${i + 1}</td><td class="psr-l">${escapeHtml(p)}</td>` +
+                        (showDays ? days.map(d => { const c = cnt(p, d); return `<td>${c ? c : '<span class="psr-zero">0</span>'}</td>`; }).join('') : '') +
+                        `<td><b>${cnt(p).toLocaleString()}</b></td></tr>`).join('') +
+                    `<tr class="psr-total"><td></td><td class="psr-l">รวมทั้งทีม</td>` +
+                    (showDays ? days.map(d => `<td>${rows.filter(x => x.metricDate === d).length}</td>`).join('') : '') +
+                    `<td>${rows.length.toLocaleString()}</td></tr></tbody></table>`;
+                sections.push(`<div class="psr-section">${head('รายชื่อลูกค้าใหม่ที่เซลล์เพิ่มเอง' + rangeName + ' — สรุปทั้งทีม', 'เซลล์ ' + names.length + ' คน · รวม ' + rows.length.toLocaleString() + ' ราย')}` +
+                    `<div class="psr-h2">👥 จำนวนลูกค้าใหม่แยกตามเซลล์</div>${tbl}${legend}</div>`);
+            }
+            const targets = onlyPerson ? [onlyPerson] : names;
+            targets.forEach(name => {
+                const list = byPerson[name] || [];
+                sections.push(`<div class="psr-section">${head('รายชื่อลูกค้าใหม่ที่เพิ่มเอง' + rangeName + ': ' + name, 'รวม ' + list.length.toLocaleString() + ' ราย')}` +
+                    (list.length ? listTable(list) : '<div class="psr-empty">ไม่มีลูกค้าใหม่ที่เพิ่มเองในช่วงวันที่นี้</div>') +
+                    `<div class="psr-h2">📝 หมายเหตุ / แผนติดตามลูกค้าใหม่</div><div class="psr-lines"><span></span><span></span></div>` +
+                    `${sign}${onlyPerson ? legend : ''}</div>`);
+            });
+            sdrOpenPrint_(sections, pageBreak);
+        }
+        // เปิดหน้าต่างพิมพ์ด้วย #print-sdr-area (A4 แนวนอน) — ใช้กลไกเดียวกับ sdrPrintRender_
+        function sdrOpenPrint_(sections, pageBreak) {
+            let area = document.getElementById('print-sdr-area');
+            if (!area) { area = document.createElement('div'); area.id = 'print-sdr-area'; document.body.appendChild(area); }
+            area.className = pageBreak ? 'psr-break' : '';
+            area.innerHTML = sections.join('');
+            document.body.classList.add('print-sdr');
+            let pageStyle = document.getElementById('psr-page-style');
+            if (!pageStyle) { pageStyle = document.createElement('style'); pageStyle.id = 'psr-page-style'; document.head.appendChild(pageStyle); }
+            pageStyle.textContent = '@page { size: A4 landscape; margin: 10mm; }';
+            const done = () => {
+                document.body.classList.remove('print-sdr');
+                const ps = document.getElementById('psr-page-style'); if (ps) ps.textContent = '';
+                window.removeEventListener('afterprint', done);
+            };
+            window.addEventListener('afterprint', done);
+            setTimeout(() => { window.print(); setTimeout(done, 1000); }, 50);
         }
         function sdrPrintRender_(data) {
             const range = data.range || sdrPrintRangeDates_(sdrPrintRange);
