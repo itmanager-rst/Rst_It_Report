@@ -867,26 +867,35 @@ function htmlErrorHint(text) {
 const imgCache = {};
 let imgQueue = [], imgTimer = null;
 // รวมคำขอรูปที่เกิดภายใน 30ms เป็นชุดเดียว (getImages) — เฉพาะที่โหลดสำเร็จเท่านั้นที่ cache
-function getImageData(url) {
+// r35: thumb = ภาพย่อ (ใช้ในรายการ/การ์ด) แคชแยกจากภาพเต็ม • ส่งทุกชุดพร้อมกัน (เดิมรอทีละชุด)
+const imgKey = (url, thumb) => (thumb ? 't|' : 'f|') + url;
+function getImageData(url, thumb) {
     if (!url) return Promise.resolve('');
-    if (imgCache[url]) return Promise.resolve(imgCache[url]);
+    const key = imgKey(url, thumb);
+    if (imgCache[key]) return Promise.resolve(imgCache[key]);
     return new Promise(resolve => {
-        imgQueue.push({ url, resolve });
+        imgQueue.push({ url, thumb: !!thumb, key, resolve });
         if (!imgTimer) imgTimer = setTimeout(flushImages, 30);
     });
 }
 async function flushImages() {
     imgTimer = null;
     const items = imgQueue.splice(0);
-    const urls = [...new Set(items.map(i => i.url))];
     const got = {};
-    for (let i = 0; i < urls.length; i += 12) {
-        try { Object.assign(got, (await api('getImages', { urls: urls.slice(i, i + 12) })).images || {}); }
-        catch (e) { /* ไม่ cache — จะลองใหม่เมื่อเปิดหน้าอีกครั้ง */ }
-    }
+    const jobs = [];
+    [false, true].forEach(thumb => {
+        const urls = [...new Set(items.filter(i => i.thumb === thumb).map(i => i.url))];
+        for (let i = 0; i < urls.length; i += 12) {
+            const chunk = urls.slice(i, i + 12);
+            jobs.push(api('getImages', { urls: chunk, thumb: thumb })
+                .then(r => { const imgs = (r && r.images) || {}; chunk.forEach(u => { got[imgKey(u, thumb)] = imgs[u] || ''; }); })
+                .catch(() => { /* ไม่ cache — จะลองใหม่เมื่อเปิดหน้าอีกครั้ง */ }));
+        }
+    });
+    await Promise.all(jobs);
     items.forEach(it => {
-        const d = got[it.url] || '';
-        if (d) imgCache[it.url] = d;
+        const d = got[it.key] || '';
+        if (d) imgCache[it.key] = d;
         it.resolve(d);
     });
 }
@@ -900,7 +909,7 @@ function hydrateImages(root = document) {
     });
 }
 async function fillImage(el) {
-    const data = await getImageData(el.dataset.gimg);
+    const data = await getImageData(el.dataset.gimg, el.dataset.thumb === '1');
     if (!el.isConnected) return;
     if (!data) {
         const f = document.createElement('div');
@@ -913,8 +922,9 @@ async function fillImage(el) {
     img.src = data; img.alt = ''; img.className = el.dataset.cls;
     el.replaceWith(img);
 }
-function gimg(url, cls) {
-    return url ? `<div data-gimg="${esc(url)}" data-cls="${esc(cls)}" class="${esc(cls)} bg-slate-100 animate-pulse"></div>` : '';
+// thumb = true → ใช้ภาพย่อ (สำหรับการ์ด/รายการ/อวตาร์เท่านั้น)
+function gimg(url, cls, thumb) {
+    return url ? `<div data-gimg="${esc(url)}" data-cls="${esc(cls)}" data-thumb="${thumb ? '1' : '0'}" class="${esc(cls)} bg-slate-100 animate-pulse"></div>` : '';
 }
 // ---------------- ลายเซ็นดิจิทัลผู้อนุมัติ ----------------
 let sigState = null;
@@ -952,10 +962,17 @@ let reqSigState = null;
 function reqSigClear() { if (reqSigState && reqSigState.canvas.isConnected) reqSigState.clear(); }
 function ensureReqSignPad() { const c = document.getElementById('reqSigPad'); if (c && !c.dataset.init) reqSigState = initSignPad(c); }
 
+// r35: รวมการเปลี่ยนแปลง DOM ที่เกิดติดกันเป็นการสแกนครั้งเดียวต่อเฟรม (เดิมสแกนทั้งหน้าทุกครั้งที่ DOM เปลี่ยน)
+let hydrateQueued = false;
 new MutationObserver(() => {
-    hydrateImages();
-    const c = document.getElementById('sigPad');
-    if (c && !c.dataset.init) sigState = initSignPad(c);
+    if (hydrateQueued) return;
+    hydrateQueued = true;
+    requestAnimationFrame(() => {
+        hydrateQueued = false;
+        hydrateImages();
+        const c = document.getElementById('sigPad');
+        if (c && !c.dataset.init) sigState = initSignPad(c);
+    });
 }).observe(document.body, { childList: true, subtree: true });
 
 // ---------------- Auth ----------------
@@ -1202,7 +1219,8 @@ function applyAppBadge(total) {
 }
 
 async function refreshBadges() {
-    if (!currentUser || countsBusy) return;
+    // r35: พนักงานไม่มีจุดแจ้งเตือนงาน — ไม่ต้องเรียก counts ทุก 30 วินาที
+    if (!currentUser || countsBusy || !BADGE_KEYS.some(canSeeBadge)) return;
     countsBusy = true;
     try {
         const r = await api('counts');
@@ -1222,8 +1240,14 @@ async function refreshBadges() {
     finally { countsBusy = false; }
 }
 
+// r35: focus / visibilitychange / pageshow มักเกิดพร้อมกัน → กันยิงซ้ำภายใน 3 วินาที
+let lastForegroundRefresh = 0;
 function refreshOnForeground() {
-    if (currentUser && !document.hidden) { pingServer(); refreshBadges(); }
+    if (!currentUser || document.hidden) return;
+    const now = Date.now();
+    if (now - lastForegroundRefresh < 3000) return;
+    lastForegroundRefresh = now;
+    pingServer(); refreshBadges();
 }
 
 function fillBranchSelects() {
@@ -1487,7 +1511,7 @@ $('repairForm').addEventListener('submit', async (e) => {
 /** รูปโปรไฟล์ผู้แจ้ง (ถ้าไม่มีรูปแสดงตัวอักษรแรกของชื่อ) */
 function avatarHtml(name, url, cls = 'w-9 h-9') {
     const base = `${cls} rounded-full border shrink-0`;
-    if (url) return gimg(url, `${base} object-cover`);
+    if (url) return gimg(url, `${base} object-cover`, true);   // r35: อวตาร์ใช้ภาพย่อ
     return `<div class="${base} bg-sky-100 text-sky-800 flex items-center justify-center text-sm font-semibold" title="${esc(name)}">${esc(String(name || '?').slice(0, 1))}</div>`;
 }
 
@@ -1495,7 +1519,7 @@ function ticketCard(t) {
     // r16: แสดงรูปแรก (ก่อนซ่อม ถ้ามี) + จำนวนรูปทั้งหมดของงาน
     const photos = t.photos || [];
     const first = photos.find(p => p.kind === 'before') || photos[0];
-    const img = first ? `<div class="relative w-16 h-16 shrink-0">${gimg(first.url, 'w-16 h-16 object-cover rounded-lg border')}${photos.length > 1
+    const img = first ? `<div class="relative w-16 h-16 shrink-0">${gimg(first.url, 'w-16 h-16 object-cover rounded-lg border', true)}${photos.length > 1
         ? `<span class="absolute bottom-0.5 right-0.5 text-[10px] leading-none bg-black/60 text-white rounded px-1 py-0.5">📷${photos.length}</span>` : ''}</div>` : '';
     return `
     <button onclick="openTicket('${esc(t.TicketID)}')" class="text-left w-full bg-white rounded-xl shadow-sm p-4 hover:shadow-md hover:ring-1 hover:ring-sky-200 transition flex gap-3">

@@ -2,8 +2,10 @@
  * RST FixPoint — ระบบแจ้งซ่อมอาคารและอุปกรณ์สำนักงาน | รวมสินไทยกรุ๊ป
  * Backend: Google Apps Script + Google Sheets
  *
- * CODE_VERSION: r32-2026-11-19-assign
+ * CODE_VERSION: r35-2026-12-10-perf
  *
+ *  - r35: [ประสิทธิภาพ] counts ไม่อ่านชีตงานสำหรับพนักงาน • getImages ใช้ดัชนีไฟล์รูป + รองรับภาพย่อ (thumb)
+ *         • ซิงก์ KPI Breakdown เฉพาะเมื่อกระทบหมวด Breakdown • setSharingSafe_ เริ่มจากโหมดที่เคยสำเร็จ
  *  - r32: [การมอบหมายงาน] ผู้จัดการ → หัวหน้าช่าง → ช่าง: ช่างแต่ละคนในทีมบันทึก "มอบหมายโดย" (ชื่อหัวหน้าช่าง)
  *         • หัวหน้าช่างมอบหมายช่างต่างสาขาได้ (ติดธง ต่างสาขา) • ช่างต่างสาขาในทีมเข้าดูและรับงานได้
  *         • assignmentBoard: สรุปหัวหน้าช่าง → งานที่กำลังทำ → ช่างที่ต้องไปหน้างาน (หน้า "การมอบหมาย & ลงพื้นที่")
@@ -65,7 +67,13 @@
  *    (อย่ากด New deployment เพราะ URL จะเปลี่ยน)
  */
 
-const CODE_VERSION = 'r34-2026-11-20-manager-users';
+const CODE_VERSION = 'r35-2026-12-10-perf';
+
+// r35 (ประสิทธิภาพ): ลดการอ่าน Sheet/Drive ซ้ำ — ดู CHANGELOG ด้านล่าง
+//  - counts ไม่อ่านชีตงานสำหรับพนักงาน (เดิม poll ทุก 30 วินาทีแล้วอ่านทั้งชีต Tickets)
+//  - getImages: สร้างดัชนีไฟล์รูปครั้งเดียวต่อคำขอ (เดิมสแกนทุกงานต่อ 1 รูป) + รองรับ thumb (ภาพย่อจาก Drive)
+//  - ซิงก์ KPI Breakdown เฉพาะเมื่อกระทบหมวด "เครื่องจักร (Breakdown)" (เดิมเปิด Spreadsheet KPI ทุกการบันทึกงาน)
+//  - setSharingSafe_: เริ่มจากโหมดที่เคยสำเร็จ (ลดการเรียก Drive ที่ล้มเหลวซ้ำ)
 
 // r27: เกณฑ์เวลา (ชม.) ที่หัวหน้าช่างควรเลือกช่างให้เสร็จ นับจากวันที่ผู้จัดการส่งต่อมา — ใช้คำนวณ % ตาม SLA ใน KPI หัวหน้าช่าง
 const SUP_ASSIGN_SLA_HOURS = 4;
@@ -223,8 +231,10 @@ function doPost(e) {
       const lock = LockService.getScriptLock();
       lock.waitLock(20000);
       try {
+        // r35: ซิงก์ KPI เฉพาะเมื่อกระทบหมวด Breakdown (เดิมซิงก์ทุกครั้งที่บันทึกงาน ทำให้ทุกการแจ้งซ่อมช้า + ถือล็อกนาน)
+        const kpiRelevant = kpiTouchesBreakdown_(action, req);   // ต้องตรวจก่อน route.fn (ก่อนหมวดเดิมจะถูกแก้)
         const res = route.fn(user, req);
-        if (KPI_TICKET_ACTIONS.indexOf(action) > -1) kpiAutoSyncSafe_(req); // r23: ซิงก์ KPI อัตโนมัติ
+        if (kpiRelevant) kpiAutoSyncSafe_(req); // r23: ซิงก์ KPI อัตโนมัติ
         return ok_(res);
       } finally {
         lock.releaseLock();
@@ -290,7 +300,7 @@ function err_(message, code) {
 
 // ---- memo ต่อคำขอ (ลดการอ่าน Sheet ซ้ำในคำขอเดียว) — ล้างทุกครั้งที่เริ่มคำขอใหม่ ----
 let MEMO = { ss: null, sheets: {}, rows: {}, headers: {} };
-function resetMemo_() { MEMO = { ss: null, sheets: {}, rows: {}, headers: {}, photos: null }; }
+function resetMemo_() { MEMO = { ss: null, sheets: {}, rows: {}, headers: {}, photos: null, fileIdx: null }; }
 
 /** รูปโปรไฟล์ของผู้ใช้ (ทุกคนดูได้) — อ่านชีต Users ครั้งเดียวต่อคำขอ */
 function profilePhotoOf_(username) {
@@ -375,6 +385,7 @@ function appendObjs_(def, objs) {
   else sh.getRange(sh.getLastRow() + 1, 1, rows.length, h.length).setValues(rows);
   delete MEMO.rows[def.name];
   if (def.name === SHEETS.USERS.name) MEMO.photos = null;
+  if (def.name === SHEETS.TICKETS.name) MEMO.fileIdx = null;   // r35
 }
 
 function updateRow_(def, row, patch) {
@@ -386,6 +397,7 @@ function updateRow_(def, row, patch) {
   rng.setValues([vals]);
   delete MEMO.rows[def.name];
   if (def.name === SHEETS.USERS.name) MEMO.photos = null;
+  if (def.name === SHEETS.TICKETS.name) MEMO.fileIdx = null;   // r35
 }
 
 function toDate_(v) {
@@ -626,12 +638,14 @@ function saveImage_(image, prefix, folderId, share) {
   return { url: file.getUrl(), warning: '' };
 }
 
-/** พยายามแชร์ไฟล์แบบกว้างที่สุดที่องค์กรอนุญาต คืนค่าโหมดที่ใช้ได้ */
+/** พยายามแชร์ไฟล์แบบกว้างที่สุดที่องค์กรอนุญาต คืนค่าโหมดที่ใช้ได้
+ *  r35: เริ่มจากโหมดที่เคยสำเร็จล่าสุด (SHARING_MODE) เพื่อไม่ให้เรียก Drive ที่ถูกปฏิเสธซ้ำทุกไฟล์ */
 function setSharingSafe_(file) {
-  const tries = [
+  let tries = [
     ['anyone', DriveApp.Access.ANYONE_WITH_LINK],
     ['domain', DriveApp.Access.DOMAIN_WITH_LINK]
   ];
+  if (PropertiesService.getScriptProperties().getProperty('SHARING_MODE') === 'domain') tries = [tries[1], tries[0]];
   for (let i = 0; i < tries.length; i++) {
     try {
       file.setSharing(tries[i][1], DriveApp.Permission.VIEW);
@@ -1002,20 +1016,23 @@ function getImage_(u, req) {
 /** ดึงรูปหลายรูปในคำขอเดียว (เฉพาะรูปของงานที่ผู้ใช้มีสิทธิ์ดู) */
 function getImages_(u, req) {
   const urls = (req.urls || []).slice(0, 12);
+  const thumb = !!req.thumb;   // r35: ขอภาพย่อสำหรับรายการ/การ์ด
   const images = {};
   urls.forEach(url => {
     const id = fileIdFromUrl_(url);
     if (!id) return;
     if (!imageAccess_(u, url)) return;
-    images[url] = imageData_(url);
+    images[url] = imageData_(url, thumb);
   });
   return { images: images };
 }
 
 /** จำนวนงานที่รอดำเนินการของผู้ใช้ (ใช้แสดง badge เมนู) */
 function counts_(u) {
-  const all = readAll_(SHEETS.TICKETS);
   const out = { approvals: 0, jobs: 0 };
+  // r35: พนักงานไม่มีการแจ้งเตือนงาน — ไม่ต้องอ่านชีตงานทั้งชีต (ถูกเรียกทุก 30 วินาทีต่อเครื่อง)
+  if (u.Role === 'employee') return out;
+  const all = readAll_(SHEETS.TICKETS);
   if (MGR.indexOf(u.Role) > -1) {
     out.approvals = all.filter(t => t.Status === ST.PENDING && inScope_(u, t.Branch)).length;
   }
@@ -1034,10 +1051,19 @@ function counts_(u) {
 // ---------------------------------------------------------------------------
 
 /** ตรวจว่าผู้ใช้มีสิทธิ์ดูรูปนี้หรือไม่: รูปงานซ่อม / รูปโปรไฟล์ / รูประบุตัวตน */
+/** r35: ดัชนี fileId → งาน (สร้างครั้งเดียวต่อคำขอ) — เดิมสแกนทุกงานและ parse JSON ทุกครั้งที่ตรวจรูปแต่ละรูป */
+function ticketFileIndex_() {
+  if (MEMO.fileIdx) return MEMO.fileIdx;
+  const idx = {};
+  readAll_(SHEETS.TICKETS).forEach(t => ticketFileIds_(t).forEach(fid => { if (!idx[fid]) idx[fid] = t; }));
+  MEMO.fileIdx = idx;
+  return idx;
+}
+
 function imageAccess_(u, url) {
   const id = fileIdFromUrl_(url);
   if (!id) return false;
-  const t = readAll_(SHEETS.TICKETS).find(x => ticketFileIds_(x).indexOf(id) > -1);
+  const t = ticketFileIndex_()[id] || null;
   if (t) return canSee_(u, t);
   const users = readAll_(SHEETS.USERS);
   if (users.some(x => fileIdFromUrl_(x.ProfilePhotoURL) === id)) return true; // รูปโปรไฟล์ — ผู้ใช้ที่ login แล้วดูได้
@@ -1201,11 +1227,19 @@ function fileIdFromUrl_(url) {
 }
 
 /** อ่านไฟล์รูปจาก Drive แล้วคืนเป็น data URL (ทำงานได้แม้องค์กรห้ามแชร์ลิงก์) */
-function imageData_(url) {
+function imageData_(url, thumb) {
   const id = fileIdFromUrl_(url);
   if (!id) return '';
   try {
-    const blob = DriveApp.getFileById(id).getBlob();
+    const file = DriveApp.getFileById(id);
+    // r35: ภาพย่อ (สำหรับรายการ/การ์ด) — ขนาดเล็กกว่าต้นฉบับมาก ทำให้โหลดเร็วขึ้นบนมือถือ
+    if (thumb) {
+      try {
+        const tb = file.getThumbnail();
+        if (tb) return 'data:' + tb.getContentType() + ';base64,' + Utilities.base64Encode(tb.getBytes());
+      } catch (te) { /* ไม่มีภาพย่อ → ใช้ไฟล์เต็มด้านล่าง */ }
+    }
+    const blob = file.getBlob();
     return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
   } catch (e) {
     Logger.log('imageData_ error: ' + e);
@@ -2861,6 +2895,16 @@ function kpiAutoSyncSafe_(req) {
     try { addUserLog_('ระบบ', 'ซิงก์ KPI อัตโนมัติไม่สำเร็จ', KPI_AUTO_BREAKDOWN_CODE, String((e && e.message) || e)); }
     catch (e2) { /* ignore */ }
   }
+}
+
+/** r35: การกระทำนี้กระทบหมวด Breakdown หรือไม่ (ตรวจก่อนแก้ไขข้อมูล) — ถ้าไม่กระทบ ไม่ต้องซิงก์ KPI */
+function kpiTouchesBreakdown_(action, req) {
+  if (KPI_TICKET_ACTIONS.indexOf(action) === -1) return false;
+  if (req.ticket && String(req.ticket.category || '') === KPI_BREAKDOWN_CATEGORY) return true;   // สร้าง/แก้ไขเป็นหมวด Breakdown
+  const ids = [req.ticketId].concat(Array.isArray(req.ticketIds) ? req.ticketIds : []).filter(Boolean).map(String);
+  if (!ids.length) return false;   // createTicket ที่ไม่ใช่ Breakdown ไม่มีรหัสเดิม
+  return readAll_(SHEETS.TICKETS).concat(readAll_(SHEETS.DELETED))
+    .some(t => ids.indexOf(String(t.TicketID)) > -1 && String(t.Category) === KPI_BREAKDOWN_CATEGORY);
 }
 
 /** ▶️ รันครั้งเดียว: ตั้ง trigger ซิงก์ทุกวันเวลา 01:00 (เดือนปัจจุบัน + เดือนก่อนหน้า) */
