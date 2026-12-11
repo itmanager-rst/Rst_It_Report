@@ -1423,7 +1423,6 @@
                 <button type="button" class="followup-type-btn" data-value="โทรศัพท์" onclick="rfuSelectType_(this)">โทรศัพท์</button>
                 <button type="button" class="followup-type-btn" data-value="แชท / LINE / Facebook" onclick="rfuSelectType_(this)">แชท / LINE / Facebook</button>
                 <button type="button" class="followup-type-btn" data-value="เข้าพบลูกค้า" onclick="rfuSelectType_(this)">เข้าพบลูกค้า</button>
-                <button type="button" class="followup-type-btn" data-value="ส่งโปร / ใบเสนอราคา" onclick="rfuSelectType_(this)">ส่งโปร / ใบเสนอราคา</button>
                 <button type="button" class="followup-type-btn" data-value="นัดทดลองรถ / ดูสินค้า" onclick="rfuSelectType_(this)">นัดทดลองรถ / ดูสินค้า</button>
                 <button type="button" class="followup-type-btn" data-value="อื่น ๆ" onclick="rfuSelectType_(this)">อื่น ๆ</button>
             </div>
@@ -1512,7 +1511,6 @@
                             <button type="button" class="followup-type-btn" data-value="โทรศัพท์" onclick="selectFollowupType(this)">📞 โทรศัพท์</button>
                             <button type="button" class="followup-type-btn" data-value="แชท / LINE / Facebook" onclick="selectFollowupType(this)">💬 แชท / LINE / Facebook</button>
                             <button type="button" class="followup-type-btn" data-value="เข้าพบลูกค้า" onclick="selectFollowupType(this)">🤝 เข้าพบลูกค้า</button>
-                            <button type="button" class="followup-type-btn" data-value="ส่งโปร / ใบเสนอราคา" onclick="selectFollowupType(this)">📄 ส่งโปร / ใบเสนอราคา</button>
                             <button type="button" class="followup-type-btn" data-value="นัดทดลองรถ / ดูสินค้า" onclick="selectFollowupType(this)">🚜 นัดทดลองรถ / ดูสินค้า</button>
                             <button type="button" class="followup-type-btn" data-value="อื่น ๆ" onclick="selectFollowupType(this)">🔁 อื่น ๆ</button>
                         </div>
@@ -7159,6 +7157,8 @@
         // (r61) ตารางนี้เหลือเฉพาะ "งานติดตาม" (ลูกค้าใหม่ + การติดตามแต่ละรูปแบบ + นัดในปฏิทิน)
         //       ส่วน "สถานะลูกค้า" แยกไปการ์ด 🔄 สถานะลูกค้าแยกตามช่องทาง (stBuildCard_) — เดิมรวมกันแล้วดูยาก
         let sdrLoadedOnce = false, sdrData = null, sdrSortKey = 'followups', sdrSeq = 0, sdrPeopleSorted_ = [];
+        // (r79) เลิกใช้ "ส่งโปร / ใบเสนอราคา" ในขั้นตอนติดตาม — เอาปุ่มออกแล้ว รายงานจะแสดงคอลัมน์นี้เฉพาะช่วงที่ยังมีข้อมูลเก่า
+        const FOLLOW_TYPE_RETIRED = ['ส่งโปร / ใบเสนอราคา'];
         const FOLLOW_TYPE_ORDER = ['โทรศัพท์', 'แชท / LINE / Facebook', 'เข้าพบลูกค้า', 'ส่งโปร / ใบเสนอราคา', 'นัดทดลองรถ / ดูสินค้า', 'อื่น ๆ'];
         const FOLLOW_TYPE_LABEL = { 'โทรศัพท์': '📞 โทร', 'แชท / LINE / Facebook': '💬 แชท/LINE/FB', 'เข้าพบลูกค้า': '🤝 เข้าพบ',
             'ส่งโปร / ใบเสนอราคา': '📄 ส่งโปร/ใบเสนอราคา', 'นัดทดลองรถ / ดูสินค้า': '🚜 นัดทดลอง/ดูสินค้า', 'อื่น ๆ': '🔁 อื่น ๆ', 'ไม่ระบุ': 'ไม่ระบุรูปแบบ' };
@@ -7167,7 +7167,7 @@
             'ทำสัญญา': '#ea580c', 'ส่งมอบ': '#16a34a', 'ปิดการขาย': '#15803d', 'ลูกค้าเก่าดีเลอร์': '#a16207' };
         const SDR_NEW_CHANNEL = 'เพิ่มลูกค้าใหม่';
         function sdrOrdered_(present, order, always) {
-            const set = new Set(always ? order : []);
+            const set = new Set(Array.isArray(always) ? always : (always ? order : []));
             present.forEach(x => set.add(x));
             const rank = x => { const i = order.indexOf(x); return i === -1 ? 999 : i; };
             return [...set].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b), 'th'));
@@ -7193,7 +7193,7 @@
                 q['ft:' + t] = (q['ft:' + t] || 0) + n;
             });
             daily.sort((x, y) => y.date.localeCompare(x.date) || String(x.person).localeCompare(String(y.person), 'th'));
-            data._followTypes = sdrOrdered_([...types], FOLLOW_TYPE_ORDER, true);
+            data._followTypes = sdrOrdered_([...types], FOLLOW_TYPE_ORDER, FOLLOW_TYPE_ORDER.filter(t => FOLLOW_TYPE_RETIRED.indexOf(t) === -1));
             const sts = new Set(), chs = new Set();
             (data.statusEvents || []).forEach(([d, p, c, s]) => { sts.add(s); chs.add(c); });
             data._statuses = sdrOrdered_([...sts], STATUS_ORDER, false);
@@ -7254,7 +7254,8 @@
                     <label class="sdr-print-check"><input type="checkbox" id="sdr-print-pagebreak" checked> ขึ้นหน้าใหม่ทุกคน</label>
                     <div class="sdr-print-btns">
                         <button type="button" class="btn btn-primary" id="btn-sdr-print" onclick="sdrPrintDaily()">🖨️ พิมพ์สรุปรายวัน</button>
-                        <button type="button" class="btn btn-secondary" id="btn-sdr-print-new" onclick="sdrPrintNewCustomers()" title="รายชื่อลูกค้าที่เซลล์เพิ่มเองตามช่วงวันที่และเซลล์ที่เลือก (ไม่รวม ManyChat / นำเข้า Excel)">📋 พิมพ์รายชื่อลูกค้าใหม่</button>
+                        <button type="button" class="btn btn-secondary" id="btn-sdr-print-new" onclick="sdrPrintNewCustomers()" title="รายชื่อลูกค้าที่เซลล์เพิ่มเองตามช่วงวันที่และเซลล์ที่เลือก (ไม่รวม ManyChat / LINE กลุ่ม / นำเข้า Excel)">📋 พิมพ์รายชื่อลูกค้าใหม่</button>
+                        <button type="button" class="btn btn-secondary" id="btn-sdr-print-auto" onclick="sdrPrintAutoCustomers()" title="รายชื่อลูกค้าออนไลน์ที่ระบบเพิ่มให้อัตโนมัติ (ManyChat / Facebook, LINE กลุ่ม) ตามช่วงวันที่ — ถ้าเลือกเซลล์ = เฉพาะรายที่เซลล์คนนั้นติดตามอยู่">🌐 พิมพ์ลูกค้าออนไลน์ (อัตโนมัติ)</button>
                     </div>
                 </div>
                 <div class="bi-section-title">🏆 สรุปรวมรายคน (กดหัวคอลัมน์เพื่อเรียง · 🏅 = สูงสุดในคอลัมน์นั้น · กดตัวเลขเพื่อดูรายชื่อ)</div>
@@ -7577,7 +7578,7 @@
             const days = sdrDaysInRange_(range.startDate, range.endDate);
             const single = days.length === 1;
             const pageBreak = document.getElementById('sdr-print-pagebreak').checked;
-            const rows = (res.rows || []).slice();
+            const rows = (res.rows || []).filter(x => !/^ระบบ/.test(String(x.metricPerson || ''))); // (r78) LINE กลุ่ม/ระบบ ย้ายไปใบลูกค้าออนไลน์
             const rangeTxt = single ? sdrPrintDayLabel_(days[0]) : `${sdrPrintDayLabel_(days[0])} ถึง ${sdrPrintDayLabel_(days[days.length - 1])}`;
             const rangeName = single ? 'ประจำวัน' : (SDR_PRINT_RANGE_NAMES[sdrPrintRange] || '');
             const printedAt = new Date().toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -7646,6 +7647,103 @@
                     `<div class="psr-h2">📝 หมายเหตุ / แผนติดตามลูกค้าใหม่</div><div class="psr-lines"><span></span><span></span></div>` +
                     `${sign}${onlyPerson ? legend : ''}</div>`);
             });
+            sdrOpenPrint_(sections, pageBreak);
+        }
+        /* ---------- (r78) 🌐 พิมพ์รายชื่อลูกค้าออนไลน์ที่ระบบเพิ่มอัตโนมัติ (รายวัน) ----------
+           ดึงจาก getSalesMetricDetail metric 'autoAdded' (Code.gs r78): ลูกค้าที่ created_by เป็น ManyChat หรือ "ระบบ (LINE กลุ่ม)"
+           ตามวันที่สร้างจริง · ใช้ช่วงวันที่ของแถบพิมพ์ · ถ้าเลือกเซลล์ = เฉพาะรายที่เซลล์คนนั้นติดตามล่าสุด
+           · "ขึ้นหน้าใหม่ทุกคน" = ขึ้นหน้าใหม่ทุกวัน · มีช่องว่าง "ผลติดตาม" ให้เซลล์เขียนผลโทรด้วยมือ */
+        let sdrPrintAutoBusy = false;
+        function sdrPrintAutoCustomers() {
+            if (sdrPrintAutoBusy) return;
+            const r = sdrPrintRangeDates_(sdrPrintRange);
+            const person = document.getElementById('sdr-print-person').value;
+            const btn = document.getElementById('btn-sdr-print-auto');
+            const oldHtml = btn.innerHTML;
+            sdrPrintAutoBusy = true; btn.disabled = true; btn.innerHTML = '⏳ กำลังโหลดรายชื่อ...';
+            fetch(WEB_APP_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'getSalesMetricDetail', payload: { startDate: r.start, endDate: r.end, metric: 'autoAdded' } })
+            })
+            .then(res => res.json())
+            .then(res => {
+                if (!res || !res.success) {
+                    const msg = (res && res.message) || 'ไม่ได้รับข้อมูล';
+                    throw new Error(msg.indexOf('ไม่รู้จักประเภทตัวเลข') !== -1 ? 'ต้อง Deploy Code.gs r78 ก่อน' : msg);
+                }
+                sdrPrintAutoRender_(res, r, person);
+            })
+            .catch(err => alert('❌ โหลดรายชื่อลูกค้าออนไลน์ไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')))
+            .finally(() => { sdrPrintAutoBusy = false; btn.disabled = false; btn.innerHTML = oldHtml; });
+        }
+        function sdrPrintAutoRender_(res, reqRange, onlyPerson) {
+            const range = res.range || { startDate: reqRange.start, endDate: reqRange.end };
+            const days = sdrDaysInRange_(range.startDate, range.endDate);
+            const single = days.length === 1;
+            const pageBreak = document.getElementById('sdr-print-pagebreak').checked;
+            let rows = (res.rows || []).slice();
+            if (onlyPerson) rows = rows.filter(x => x.metricOwner === onlyPerson);
+            const rangeTxt = single ? sdrPrintDayLabel_(days[0]) : `${sdrPrintDayLabel_(days[0])} ถึง ${sdrPrintDayLabel_(days[days.length - 1])}`;
+            const rangeName = single ? 'ประจำวัน' : (SDR_PRINT_RANGE_NAMES[sdrPrintRange] || '');
+            const printedAt = new Date().toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const warn = res.truncated ? '<div class="pnc-warn">⚠️ รายชื่อเกิน 1,500 ราย แสดงเฉพาะรายล่าสุด — เลือกช่วงวันที่สั้นลงเพื่อให้ได้ครบ</div>' : '';
+            const titleBase = 'รายชื่อลูกค้าออนไลน์ (ระบบเพิ่มอัตโนมัติ) ' + rangeName + (onlyPerson ? ': ' + onlyPerson : '');
+            const head = (title, sub) => `<div class="psr-head"><div class="psr-title">${escapeHtml(title)}</div>` +
+                `<div class="psr-sub">ช่วงวันที่ ${escapeHtml(rangeTxt)}${sub ? ' · ' + sub : ''}</div>` +
+                `<div class="psr-meta">พิมพ์โดย ${escapeHtml(currentUserDisplayLabel_() || '-')} · ${escapeHtml(printedAt)} · ข้อมูลอาจตามหลังการบันทึกจริงประมาณ 15 นาที</div></div>${warn}`;
+            const legend = '<div class="psr-legend">ลูกค้าออนไลน์ = ลูกค้าที่ระบบเพิ่มเข้า CRM ให้อัตโนมัติ นับตามวันที่สร้างจริง: ManyChat / Facebook (แชทเพจ/โฆษณา) และ LINE กลุ่มเซลล์ · ' +
+                'เซลล์ที่ติดตาม = คนที่บันทึกติดตามลูกค้ารายนั้นล่าสุด (ว่าง = ยังไม่มีใครติดตาม) · ติดตาม = จำนวนครั้งที่เซลล์บันทึกติดตามแล้ว · สถานะ = สถานะปัจจุบัน' +
+                (onlyPerson ? ' · ใบนี้แสดงเฉพาะรายที่ ' + escapeHtml(onlyPerson) + ' ติดตามล่าสุด' : '') + '</div>';
+            if (!rows.length) { alert(onlyPerson ? 'ไม่มีลูกค้าออนไลน์ที่ ' + onlyPerson + ' ติดตามอยู่ในช่วงวันที่นี้' : 'ไม่มีลูกค้าออนไลน์ที่ระบบเพิ่มอัตโนมัติในช่วงวันที่นี้'); return; }
+
+            const sources = sdrOrdered_([...new Set(rows.map(x => x.metricSource || x.metricPerson || 'ระบบอัตโนมัติ'))], ['ManyChat / Facebook', 'LINE กลุ่ม', 'ระบบอัตโนมัติ'], false);
+            const srcOf = x => x.metricSource || x.metricPerson || 'ระบบอัตโนมัติ';
+            const followed = x => (Number(x.metricFollowCount) || 0) > 0;
+            const byDay = {};
+            rows.forEach(x => { (byDay[x.metricDate] || (byDay[x.metricDate] = [])).push(x); });
+            Object.keys(byDay).forEach(d => byDay[d].sort((a, b) => String(a.metricTime || '').localeCompare(String(b.metricTime || ''))));
+            const activeDays = days.filter(d => byDay[d] && byDay[d].length);
+
+            // ตารางสรุป: แถว = วัน, คอลัมน์ = ช่องทาง + ติดตามแล้ว / ยังไม่ติดตาม
+            const sumRow = (label, list, cls) => `<tr${cls ? ' class="' + cls + '"' : ''}><td class="psr-l">${escapeHtml(label)}</td>` +
+                sources.map(s => { const c = list.filter(x => srcOf(x) === s).length; return `<td>${c ? c.toLocaleString() : '<span class="psr-zero">0</span>'}</td>`; }).join('') +
+                `<td><b>${list.length.toLocaleString()}</b></td><td>${list.filter(followed).length.toLocaleString()}</td><td>${list.filter(x => !followed(x)).length.toLocaleString()}</td></tr>`;
+            const summary = '<table class="psr-table"><thead><tr><th class="psr-l">วันที่</th>' + sources.map(s => `<th>${escapeHtml(s)}</th>`).join('') +
+                '<th>รวม (ราย)</th><th>ติดตามแล้ว</th><th>ยังไม่ติดตาม</th></tr></thead><tbody>' +
+                (single ? sumRow(sdrPrintDayLabel_(days[0]), rows) :
+                    days.map(d => sumRow(sdrPrintDayLabel_(d), byDay[d] || [], new Date(d + 'T00:00:00').getDay() === 0 ? 'psr-sun' : '')).join('') + sumRow('รวม ' + days.length + ' วัน', rows, 'psr-total')) +
+                '</tbody></table>';
+
+            const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+            const listTable = list => '<table class="psr-table pnc-table"><thead><tr><th class="psr-l" style="width:22px;">#</th><th class="psr-l" style="width:38px;">เวลา</th><th class="psr-l" style="width:70px;">ช่องทาง</th>' +
+                '<th class="psr-l">ชื่อ - นามสกุล</th><th class="psr-l" style="width:72px;">เบอร์โทร</th><th class="psr-l">Facebook / LINE</th><th class="psr-l">ที่อยู่</th><th class="psr-l">สินค้าที่สนใจ</th>' +
+                '<th class="psr-l" style="width:55px;">สถานะ</th><th class="psr-l" style="width:75px;">เซลล์ที่ติดตาม</th><th style="width:44px;">ติดตาม</th><th class="psr-l" style="width:19%;">หมายเหตุ</th><th class="psr-l" style="width:14%;">ผลติดตาม (เขียน)</th></tr></thead><tbody>' +
+                list.map((x, i) => {
+                    const prod = getRowProductParts(x);
+                    const prodTxt = [prod.category, prod.model].filter(v => v && v !== '-').join(' ') || '-';
+                    const social = [x.facebook ? 'FB: ' + x.facebook : '', x.line ? 'LINE: ' + x.line : ''].filter(Boolean).join(' · ') || '-';
+                    const fc = Number(x.metricFollowCount) || 0;
+                    return `<tr><td class="psr-l">${i + 1}</td><td class="psr-l">${escapeHtml(x.metricTime || '-')}</td><td class="psr-wrap">${escapeHtml(srcOf(x))}</td>` +
+                        `<td class="psr-wrap">${escapeHtml(x.name || '-')}</td><td class="psr-l">${escapeHtml(x.phone || '-')}</td><td class="psr-wrap">${escapeHtml(cut(social, 60))}</td>` +
+                        `<td class="psr-wrap" style="min-width:110px;">${escapeHtml(sdrPrintNewAddress_(x) || '-')}</td><td class="psr-wrap">${escapeHtml(prodTxt)}</td>` +
+                        `<td class="psr-l">${escapeHtml(x.type || '-')}</td><td class="psr-wrap">${escapeHtml(x.metricOwner || '— ยังไม่มี —')}</td>` +
+                        `<td>${fc ? fc : '<span class="psr-zero">0</span>'}</td><td class="psr-wrap" style="min-width:120px;">${escapeHtml(cut(reorderDupNote_(x.metricNote || x.remark), 110))}</td><td></td></tr>`;
+                }).join('') + '</tbody></table>';
+
+            const sections = [];
+            const subAll = `รวม ${rows.length.toLocaleString()} ราย · ยังไม่ติดตาม ${rows.filter(x => !followed(x)).length.toLocaleString()} ราย`;
+            if (single) {
+                sections.push(`<div class="psr-section">${head(titleBase, subAll)}<div class="psr-h2">📊 สรุปตามช่องทาง</div>${summary}` +
+                    `<div class="psr-h2">📋 รายชื่อ (เรียงตามเวลาที่เข้า)</div>${listTable(rows)}${legend}</div>`);
+            } else {
+                sections.push(`<div class="psr-section">${head(titleBase + ' — สรุป', subAll)}<div class="psr-h2">📅 จำนวนลูกค้าออนไลน์แยกรายวัน</div>${summary}${legend}</div>`);
+                activeDays.forEach(d => {
+                    const list = byDay[d];
+                    sections.push(`<div class="psr-section">${head(titleBase + ' — ' + sdrPrintDayLabel_(d), 'รวม ' + list.length.toLocaleString() + ' ราย · ยังไม่ติดตาม ' + list.filter(x => !followed(x)).length.toLocaleString() + ' ราย')}` +
+                        `${listTable(list)}</div>`);
+                });
+            }
             sdrOpenPrint_(sections, pageBreak);
         }
         // เปิดหน้าต่างพิมพ์ด้วย #print-sdr-area (A4 แนวนอน) — ใช้กลไกเดียวกับ sdrPrintRender_
