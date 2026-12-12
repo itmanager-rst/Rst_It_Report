@@ -1,6 +1,11 @@
 /**
  * RST Tractor & Harvester Photos — Apps Script backend (bound to a Google Sheet)
- * CODE_VERSION: r23-2026-11-10-self-heal
+ * CODE_VERSION: r24-2026-12-12-no-login
+ *
+ * r24: ปิดการบังคับล็อกอิน (LOGIN_REQUIRED = false) เพื่อให้ Power Automate อัปเดตอัตโนมัติได้โดยไม่ติดหน้าล็อกอิน
+ *      - ทุกคำสั่งใช้ได้โดยไม่ต้องมี token  คำสั่งที่แก้ข้อมูล (นำเข้าไฟล์/อัปโหลด/ลบรูป ฯลฯ) ยังต้องใช้ PIN ทีมเหมือนก่อน r15
+ *      - ถ้าหน้าเว็บส่ง token ที่ยังใช้ได้มา จะใช้ชื่อ/สิทธิ์จาก token นั้น (เช่น admin ไม่ต้องใส่ PIN)
+ *      - โค้ดล็อกอินยังอยู่ครบ จะเปิดกลับ: ตั้ง LOGIN_REQUIRED = true ทั้งใน code.js และ index.html แล้ว Deploy New version
  *
  * r23: แถวที่ status ว่าง (นำเข้าด้วย r21) → คำนวณจากจำนวนคงเหลือตอนอ่าน รถขึ้นทันทีโดยไม่ต้องนำเข้าใหม่
  *
@@ -97,7 +102,9 @@
  *   Legacy_Data ข้อมูลจากระบบเก่า (นำเข้าเองครั้งเดียว ไม่ได้สร้างโดย setup) คอลัมน์ newKey = key ใน Tractors
  *   (ชีต Movements จากเวอร์ชันก่อน r04 ไม่ใช้แล้ว ลบทิ้งได้)
  */
-var CODE_VERSION = 'r23-2026-11-10-self-heal';
+var CODE_VERSION = 'r24-2026-12-12-no-login';
+/** r24: true = ต้องล็อกอินด้วยบัญชี CRM ก่อนใช้งาน (r15)  false = ไม่ต้องล็อกอิน (ให้ตรงกับ LOGIN_REQUIRED ใน index.html) */
+var LOGIN_REQUIRED = false;
 
 var SH = { TRACTORS: 'Tractors', PHOTOS: 'Photos', LOG: 'ImportLog', ACCESS: 'AccessLog' };
 var HEAD = {
@@ -123,7 +130,7 @@ function doGet(e) {
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('RST รูปรถและทรัพย์สิน มือสอง · รถสาธิต')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // r15: ฝังในหน้า SharePoint (Embed web part) ได้ ทุกคนยังต้องล็อกอิน
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // r15: ฝังในหน้า SharePoint (Embed web part) ได้ (r24: ล็อกอินตาม LOGIN_REQUIRED)
 }
 
 /* ================= API gateway =================
@@ -150,11 +157,16 @@ function call(fn, args, pin, tok) {
   var f = Object.prototype.hasOwnProperty.call(API, fn) ? API[fn] : Object.prototype.hasOwnProperty.call(TA, fn) ? TA[fn] : null;
   if (!f) throw new Error('ไม่รู้จักคำสั่ง ' + fn);
   if (!PUBLIC[fn]) {
-    SESSION_ = verifyToken_(tok);
+    SESSION_ = LOGIN_REQUIRED ? verifyToken_(tok) : guestSession_(tok); // r24
     var TW = (typeof TURN_WRITE !== 'undefined') ? TURN_WRITE : {}; // r17: เพิ่ม/แก้ รถตีเทิร์น ต้องใช้ PIN ทีม (ยกเว้น admin)
     if ((WRITE[fn] || TW[fn]) && SESSION_.r !== 'admin') checkPin_(pin);
   }
   return f.apply(null, args || []);
+}
+/** r24: โหมดไม่ต้องล็อกอิน ใช้ token ถ้ายังใช้ได้ ไม่งั้นเป็นผู้ใช้ทั่วไป (role staff: แก้ข้อมูลต้องใช้ PIN ทีม) */
+function guestSession_(tok) {
+  if (tok) { try { return verifyToken_(tok); } catch (e) { } }
+  return { u: '', n: '', b: '', r: 'staff' };
 }
 function checkPin_(pin) {
   var want = PropertiesService.getScriptProperties().getProperty('TEAM_PIN');
@@ -834,4 +846,4 @@ function deletePhoto(photoId) {
     }
     return { ok: true };
   });
-}
+}   
