@@ -5,6 +5,7 @@
 // v5.3 : เชื่อม SiteAsset-Tracker — อนุมัติ/ไม่อนุมัติใบคืนจากสาขา อัปเดตชีตสาขาอัตโนมัติ (siteSyncDecision_)
 // v5.4 : KPI รายเดือน (IT) — คำนวณจาก Ticket + ส่งเข้า Rst-Kpi-Mtd อัตโนมัติทุกต้นเดือน (handleKpi_ / kpiMonthlyJob)
 //        หลังวางโค้ดในโปรเจกต์ Ticket ให้ Run kpiSetup 1 ครั้ง (อนุญาตสิทธิ์ ScriptApp + เปิดไฟล์ KPI)
+// v5.7 : แบบประเมินความพึงพอใจหลังปิดงานแจ้งซ่อม (action tkSurvey) — เขียนคอลัมน์ R..V ของชีต IT Tickets
 // v5.6 : Software — บันทึกชื่อ + ลายเซ็นผู้อนุมัติ (คอลัมน์ J, M)
 // v5.5 : Software Requisition & Audit — ชีต SoftwareRequests (handleSoftware_) · Run swSetup 1 ครั้ง
 // v5.2 : อ่าน/เขียนไฟล์ใน SHEET_FILES โดยตรง (IT Assets / IT Tickets / IT Transfers) — หลังวางโค้ดให้ Run checkFiles 1 ครั้ง
@@ -41,7 +42,7 @@ var SHEET_FILES = {
   transfer: '1YhRbb3mTJmeWcy6H9vubv_oLpcryFa-gwcfzuFgbOd8'    // IT Transfers
 };
 
-var SERVER_VER       = '5.6-sw';   // เปิด <URL>?action=ping เพื่อตรวจว่า Deploy เวอร์ชันนี้แล้วหรือยัง
+var SERVER_VER       = '5.7-sv';   // เปิด <URL>?action=ping เพื่อตรวจว่า Deploy เวอร์ชันนี้แล้วหรือยัง
 var PIN_LENGTH       = 6;
 var MAX_FAIL_DEVICE  = 5;        // ผิดได้กี่ครั้ง / เครื่อง
 var MAX_FAIL_GLOBAL  = 30;       // ผิดรวมทุกเครื่อง
@@ -269,6 +270,7 @@ function main(e) {
     if (action.indexOf('line') === 0) return handleLine(action, param, cb, role);
     if (action.indexOf('kpi') === 0) return out(handleKpi_(action, param, role), cb);
     if (action.indexOf('sw') === 0) return out(handleSoftware_(action, param, role), cb);   // v5.5 Software Requisition
+    if (action === 'tkSurvey') return out(handleTkSurvey_(param, role), cb);                 // v5.7 แบบประเมินความพึงพอใจ
 
     var sheetName = param.sheet || '';
     var ss = getSS(kindOfSheetName(sheetName));
@@ -566,7 +568,7 @@ function out(obj, cb) {
 // ═══════════════════════════════════════════════════
 // LINE Messaging API — IT Asset (RuamsinthaiGroup)
 // ═══════════════════════════════════════════════════
-var LINE_DEFAULT_EVENTS = { ticket: true, close: true, asset: true, transfer: false, software: true, swStatus: true };
+var LINE_DEFAULT_EVENTS = { ticket: true, close: true, asset: true, transfer: false, software: true, swStatus: true, rating: true };
 var APP_URL = 'https://itmanager-rst.github.io/Rst_It_Report/asset-app/index.html';
 
 function lineProps() { return props(); }
@@ -1233,3 +1235,70 @@ function handleSoftware_(action, param, role) {
 }
 
 // แจ้งเตือน LINE: หน้าเว็บส่งผ่าน action 'lineNotify' ไปที่โปรเจกต์ Ticket (ที่เก็บ LINE Token) — event 'software' / 'swStatus'
+
+// ═══════════════════ แบบประเมินความพึงพอใจหลังปิดงานแจ้งซ่อม (v5.7) ═══════════════════
+// action: tkSurvey — ทุกบทบาท (admin / manager / staff) · ครั้งเดียวต่อ Ticket
+// เงื่อนไข: Ticket ต้องปิดงานแล้ว และอยู่ภายใน TK_SURVEY_DAYS วันหลังปิดงาน
+// เขียนเฉพาะคอลัมน์ R..V ของแถวนั้นในชีต IT Tickets (ไม่แตะข้อมูลอื่นของ Ticket):
+//   R score (ภาพรวม 1–5 · KPI tk_satisfaction ใช้คอลัมน์นี้) | S comment | T ratedBy | U ratedAt | V survey (JSON)
+// ใช้ได้จากทุกโปรเจกต์ (เปิดไฟล์ IT Tickets ผ่าน getSS('ticket')) — หน้าเว็บเรียกผ่าน ticketUrl
+var TK_SURVEY_DAYS  = 7;
+var TK_SURVEY_CRIT  = ['speed', 'quality', 'service', 'comm'];
+var TK_SURVEY_HEAD  = ['score', 'comment', 'ratedBy', 'ratedAt', 'survey'];
+var TK_SURVEY_LABEL = { 5: 'พอใจมาก', 4: 'พอใจ', 3: 'ปานกลาง', 2: 'ไม่ค่อยพอใจ', 1: 'ไม่พอใจ' };
+
+function handleTkSurvey_(param, role) {
+  var key = String(param.key || '');
+  var score = parseInt(param.score, 10);
+  if (!key) return { status: 'error', msg: 'ไม่พบ Ticket' };
+  if (!(score >= 1 && score <= 5)) return { status: 'error', msg: 'คะแนนความพึงพอใจโดยรวมต้องเป็น 1–5' };
+
+  var crit = {};
+  try {
+    var raw = JSON.parse(param.crit || '{}');
+    TK_SURVEY_CRIT.forEach(function (k) { var v = parseInt(raw[k], 10); if (v >= 1 && v <= 5) crit[k] = v; });
+  } catch (e) {}
+  var resolved = ['yes', 'partial', 'no'].indexOf(String(param.resolved)) > -1 ? String(param.resolved) : '';
+  var name = swClean_(param.name, 60);
+  var comment = swClean_(param.comment, 500);
+  if (!name) return { status: 'error', msg: 'กรุณาระบุชื่อผู้ประเมิน' };
+
+  var ss = getSS('ticket');
+  var sheet = ss.getSheetByName(String(param.sheet || '') || KPI_SH.TICKETS) || ss.getSheetByName(KPI_SH.TICKETS) || ss.getSheets()[0];
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var f = findRowByKey(sheet, key);
+    if (!f) return { status: 'error', msg: 'ไม่พบ Ticket ในระบบ (อาจถูกลบไปแล้ว)' };
+    var v = f.values;
+    // H (index 7) = สถานะ · M (12) = เวลาปิดงาน · R (17) = คะแนน
+    if (!/closed|ปิด|done|เสร็จ/i.test(String(v[7] || ''))) return { status: 'error', code: 'not_closed', msg: 'Ticket นี้ยังไม่ปิดงาน' };
+    if (v[17] !== undefined && v[17] !== null && String(v[17]).trim() !== '') return { status: 'error', code: 'dup', msg: 'Ticket นี้ประเมินแล้ว' };
+    var closedAt = kpiDate_(v[12]);
+    if (closedAt && Date.now() - closedAt.getTime() > TK_SURVEY_DAYS * 864e5) {
+      return { status: 'error', code: 'expired', msg: 'เกินกำหนดประเมิน (' + TK_SURVEY_DAYS + ' วันหลังปิดงาน)' };
+    }
+
+    // หัวคอลัมน์ R..V (เติมเฉพาะช่องที่ยังว่าง)
+    var head = sheet.getRange(1, 18, 1, 5).getValues()[0];
+    if (head.some(function (h) { return String(h).trim() === ''; })) {
+      sheet.getRange(1, 18, 1, 5).setValues([head.map(function (h, i) { return String(h).trim() || TK_SURVEY_HEAD[i]; })]);
+    }
+
+    var ratedBy = name + ' (' + role + ')';
+    var ratedAt = new Date().toISOString();
+    var survey = JSON.stringify({ v: 1, resolved: resolved, c: crit, name: name.replace(/^'/, '') });
+    sheet.getRange(f.row, 19, 1, 4).setNumberFormat('@');   // S..V เก็บเป็นข้อความ (กัน Sheets แปลงเวลา/สูตร)
+    // คอลัมน์ S..V เป็นรูปแบบข้อความแล้ว จึงไม่ถูกตีความเป็นสูตร — ตัด ' ที่ swClean_ เติมไว้ออก เพื่อให้เห็นข้อความตรงตามที่พิมพ์
+    comment = comment.replace(/^'/, ''); ratedBy = ratedBy.replace(/^'/, '');
+    sheet.getRange(f.row, 18, 1, 5).setValues([[score, comment, ratedBy, ratedAt, survey]]);
+    SpreadsheetApp.flush();
+    return {
+      status: 'ok', score: score, label: TK_SURVEY_LABEL[score], comment: comment.replace(/^'/, ''),
+      ratedBy: ratedBy.replace(/^'/, ''), ratedAt: ratedAt, survey: survey
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
