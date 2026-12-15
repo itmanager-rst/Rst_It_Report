@@ -171,21 +171,95 @@
         <div id="adminPanel" class="admin-section">
           <h4 style="color: var(--primary); margin-top:0; margin-bottom:12px; font-size:14px;">👑 แผงบริหารจัดการระบบสำหรับผู้ดูแล</h4>
 
+          <!--
+            ===================== ฟอร์มเพิ่มพนักงานใหม่ (เฉพาะ Admin) =====================
+            ข้อมูลจะถูกบันทึกลงชีท "Employees" ใน Google Sheets ตามคอลัมน์ดังนี้:
+              A: Employee ID   <- ช่อง newEmpId     (ใช้เป็น "User" ตอนล็อกอิน)
+              B: Employee Name <- ช่อง newEmpName   (ชื่อที่แสดงบนหน้าจอ/รายงาน)
+              C: Department    <- ช่อง newEmpDept   (แผนก/ตำแหน่ง ไม่บังคับกรอก)
+              D: PIN           <- ช่อง newEmpPin    (ใช้เป็น "รหัสผ่าน" ตอนล็อกอิน)
+              E: Active        <- ระบบใส่ 'Active' ให้อัตโนมัติ (แก้เป็น Inactive ในชีทเพื่อระงับบัญชี)
+              F: Branch        <- ช่อง newEmpBranch (สาขาที่สังกัด ใช้ตรวจรัศมี GPS ตอนลงเวลา)
+            ฝั่ง Backend ที่รับข้อมูลนี้: addEmployee() ในไฟล์ Service_Auth.gs
+            ============================================================================
+          -->
           <div id="addEmployeeBox" style="background: #ffffff; padding: 14px; border-radius: 12px; border: 1px dashed var(--border); margin-bottom:14px;">
              <span style="font-size:12px; font-weight:600; color:var(--success);">👤 เพิ่มพนักงานใหม่เข้าระบบ</span>
              <div class="row" style="margin-top:10px;">
-                <input id="newEmpId" placeholder="รหัสพนักงานใหม่" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
-                <input id="newEmpName" placeholder="ชื่อ-นามสกุล" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                <div>
+                   <!-- รหัสพนักงาน = User สำหรับล็อกอิน (ห้ามซ้ำกับคนอื่น) -->
+                   <label for="newEmpId" style="margin-top:0; font-size:12px;">รหัสพนักงาน (User สำหรับล็อกอิน) *</label>
+                   <input id="newEmpId" placeholder="เช่น 1001" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                   <div class="small" style="font-size:11px;">ใช้กรอกในช่อง "รหัสพนักงาน" ตอนเข้าสู่ระบบ · ต้องตรงกับรหัสในเครื่องสแกน ZK เพื่อให้ไฟล์ Export ใช้ได้</div>
+                </div>
+                <div>
+                   <!-- ชื่อ-นามสกุล = ชื่อที่แสดงบนหน้าจอและในประวัติการลงเวลา -->
+                   <label for="newEmpName" style="margin-top:0; font-size:12px;">ชื่อ-นามสกุล *</label>
+                   <input id="newEmpName" placeholder="เช่น สมชาย ใจดี" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                   <div class="small" style="font-size:11px;">ชื่อที่แสดงบนหน้าจอและในประวัติ</div>
+                </div>
              </div>
              <div class="row" style="margin-top:8px;">
-                <input id="newEmpDept" placeholder="แผนก / ตำแหน่ง" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
-                <input id="newEmpPin" type="password" placeholder="กำหนดพินล็อกอิน" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                <div>
+                   <!-- แผนก/ตำแหน่ง = ข้อมูลประกอบเท่านั้น ไม่มีผลต่อการล็อกอิน -->
+                   <label for="newEmpDept" style="margin-top:0; font-size:12px;">แผนก / ตำแหน่ง</label>
+                   <input id="newEmpDept" placeholder="เช่น ฝ่ายขาย" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                   <div class="small" style="font-size:11px;">ไม่บังคับ · ใช้แสดงผลเท่านั้น</div>
+                </div>
+                <div>
+                   <!-- PIN = รหัสผ่านสำหรับล็อกอิน (ใช้คู่กับรหัสพนักงาน) -->
+                   <label for="newEmpPin" style="margin-top:0; font-size:12px;">PIN (รหัสผ่านสำหรับล็อกอิน) *</label>
+                   <input id="newEmpPin" type="password" placeholder="เช่น 4 หลัก" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                   <div class="small" style="font-size:11px;">แจ้งให้พนักงานใช้คู่กับรหัสพนักงานตอนล็อกอิน</div>
+                </div>
              </div>
              <div class="row" style="margin-top:8px;">
-                <select id="newEmpBranch" style="padding:8px 10px; font-size:12px; background:#f8fafc;"></select>
+                <div>
+                   <!-- สาขา = สาขาที่พนักงานสังกัด ระบบจะใช้พิกัด Geo-Fence ของสาขานี้ตรวจระยะตอนลงเวลา
+                        รายชื่อใน dropdown โหลดจากชีท Branches (เพิ่ม/ลบได้ในกล่อง "จัดการรายชื่อสาขา" ด้านล่าง) -->
+                   <label for="newEmpBranch" style="margin-top:0; font-size:12px;">สาขาที่สังกัด *</label>
+                   <select id="newEmpBranch" style="padding:8px 10px; font-size:12px; background:#f8fafc;"></select>
+                   <div class="small" style="font-size:11px;">ใช้ตรวจรัศมี GPS ตอนพนักงานลงเวลา</div>
+                </div>
                 <div></div>
              </div>
              <button type="button" id="submitNewEmpBtn" class="success" style="padding:9px; font-size:12px; margin-top:10px; width:auto; margin-left:auto;">+ บันทึกพนักงานใหม่</button>
+          </div>
+
+          <!--
+            ===================== จัดการรายชื่อสาขา (เฉพาะ Admin) =====================
+            รายชื่อสาขาเก็บอยู่ในชีท "Branches" คอลัมน์ A
+            - เพิ่มสาขา  -> addBranch()    ใน Service_Branch.gs (บังคับกรอกชื่อ + พิกัด + รัศมี ให้ครบ)
+            - ลบสาขา    -> deleteBranch() ใน Service_Branch.gs (ลบไม่ได้ถ้ายังมีพนักงาน Active สังกัดอยู่)
+            ============================================================================
+          -->
+          <div id="branchManageBox" style="background: #ffffff; padding: 14px; border-radius: 12px; border: 1px dashed var(--border); margin-bottom:14px;">
+             <span style="font-size:12px; font-weight:600; color:#1d4ed8;">🏢 จัดการรายชื่อสาขา</span>
+             <!-- เพิ่มสาขาใหม่: ต้องกรอกครบทั้ง 4 ช่อง (ชื่อ, Latitude, Longitude, รัศมี) -->
+             <div style="margin-top:10px;">
+                <label for="newBranchName" style="margin-top:0; font-size:12px;">เพิ่มสาขาใหม่ (กรอกให้ครบทุกช่อง) *</label>
+                <input id="newBranchName" maxlength="50" placeholder="ชื่อสาขา เช่น ยโสธร" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                <div class="row3" style="margin-top:8px;">
+                   <input id="newBranchLat" placeholder="Latitude เช่น 15.794" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                   <input id="newBranchLng" placeholder="Longitude เช่น 104.145" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                   <input id="newBranchRadius" type="number" min="1" max="20000" value="300" placeholder="รัศมี (เมตร)" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                </div>
+                <div class="small" style="font-size:11px; margin-top:4px;">คัดลอกพิกัดจาก Google Maps (คลิกขวาที่ตำแหน่งสาขา แล้วคลิกตัวเลขพิกัด) หรือกด "ใช้พิกัดปัจจุบันของฉัน" ขณะอยู่ที่สาขา</div>
+                <div class="actions" style="margin-top:8px;">
+                   <button type="button" id="newBranchMyLocationBtn" class="secondary" style="padding:8px 12px; font-size:12px; width:auto;">📍 ใช้พิกัดปัจจุบันของฉัน</button>
+                   <button type="button" id="addBranchBtn" class="success" style="padding:8px 12px; font-size:12px; width:auto;">+ เพิ่มสาขา</button>
+                </div>
+             </div>
+             <!-- ลบสาขา -->
+             <div class="row" style="margin-top:12px;">
+                <div>
+                   <label for="deleteBranchSelect" style="margin-top:0; font-size:12px;">ลบสาขา</label>
+                   <select id="deleteBranchSelect" style="padding:8px 10px; font-size:12px; background:#f8fafc;"></select>
+                   <button type="button" id="deleteBranchBtn" class="danger" style="padding:8px 12px; font-size:12px; margin-top:8px; width:auto;">🗑️ ลบสาขาที่เลือก</button>
+                </div>
+                <div></div>
+             </div>
+             <div id="branchManageStatus" class="small" style="margin-top:8px;"></div>
           </div>
 
           <div id="editControls" style="display:none; background: #ffffff; padding: 14px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 14px;">
@@ -373,8 +447,10 @@
   <script>
     const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyClrg21xvP0CtQWA4TMveZNV_WUAc5ML6I-b_e-L7kYSIwg-jvHf8Imkn86s_KY_fW/exec';
 
-    // รายชื่อสาขาทั้งหมดที่ระบบรองรับ (ต้องตรงกับ BRANCH_LIST ฝั่ง Config.gs)
-    const BRANCH_LIST = ['กุฉินารายณ์', 'ขุขันธ์', 'เบญจลักษณ์', 'ศรีเมืองใหม่', 'เดชอุดม', 'ตระการ', 'อำนาจเจริญ'];
+    // รายชื่อสาขาที่ใช้ใน dropdown ทุกตัว
+    // ค่าเริ่มต้นนี้ใช้แค่ "ชั่วคราว" ระหว่างรอโหลดจากชีท Branches (ฟังก์ชัน loadBranchList)
+    // รายชื่อจริงมาจากชีท Branches เสมอ -> เพิ่ม/ลบสาขาได้จากแผงแอดมิน ไม่ต้องแก้โค้ดตรงนี้
+    let BRANCH_LIST = ['กุฉินารายณ์', 'ขุขันธ์', 'เบญจลักษณ์', 'ศรีเมืองใหม่', 'เดชอุดม', 'ตระการ', 'อำนาจเจริญ'];
 
     // ประเภทการลงเวลาทั้งหมด (รวมระบบพักเที่ยง) + สี/ป้ายชื่อสำหรับแสดงผล
     // ลำดับที่คาดหวังตามปกติ: CHECK_IN -> BREAK_OUT -> BREAK_IN -> CHECK_OUT -> (วันถัดไป) CHECK_IN
@@ -440,14 +516,42 @@
       });
     }
 
+    // เติมรายชื่อสาขาลง dropdown ทั้ง 4 ตัว (เพิ่มพนักงาน / ลบสาขา / ตั้งค่า Geo-Fence / ตัวกรองประวัติ)
+    // โดยพยายามคงค่าที่ผู้ใช้เลือกไว้เดิม ถ้าสาขานั้นยังมีอยู่
     function initBranchDropdowns() {
-      populateBranchSelect(document.getElementById('newEmpBranch'), BRANCH_LIST.map(b => ({ value: b, label: b })));
-      populateBranchSelect(document.getElementById('geoBranchSelect'), BRANCH_LIST.map(b => ({ value: b, label: b })));
+      const ids = ['newEmpBranch', 'deleteBranchSelect', 'geoBranchSelect', 'searchBranchFilter'];
+      const previous = {};
+      ids.forEach(id => { previous[id] = document.getElementById(id).value; });
+
+      const branchOptions = BRANCH_LIST.map(b => ({ value: b, label: b }));
+      populateBranchSelect(document.getElementById('newEmpBranch'), branchOptions);
+      populateBranchSelect(document.getElementById('deleteBranchSelect'), branchOptions);
+      populateBranchSelect(document.getElementById('geoBranchSelect'), branchOptions);
       populateBranchSelect(document.getElementById('searchBranchFilter'), [
         { value: '', label: 'ทุกสาขา' },
-        ...BRANCH_LIST.map(b => ({ value: b, label: b })),
+        ...branchOptions,
         { value: 'สำนักงานใหญ่', label: 'สำนักงานใหญ่ (Admin)' }
       ]);
+
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (previous[id] && Array.from(el.options).some(o => o.value === previous[id])) el.value = previous[id];
+      });
+    }
+
+    // โหลดรายชื่อสาขาล่าสุดจากชีท Branches แล้วอัปเดต dropdown ทั้งหมด
+    // (getBranches ส่งพิกัดมาด้วย จึงเก็บลง branchConfigCache ไว้ใช้ในแผง Geo-Fence ได้เลย)
+    async function loadBranchList() {
+      try {
+        const branches = await callWebApi('getBranches', {});
+        if (Array.isArray(branches) && branches.length > 0) {
+          branchConfigCache = branches;
+          BRANCH_LIST = branches.map(b => String(b.branch));
+          initBranchDropdowns();
+        }
+      } catch (err) {
+        console.error('โหลดรายชื่อสาขาจากเซิร์ฟเวอร์ไม่สำเร็จ ใช้รายชื่อเริ่มต้นแทน:', err);
+      }
     }
 
     function updateGoogleMap(lat, lng) {
@@ -796,14 +900,18 @@
       document.getElementById('searchEndDate').value = todayStr;
     }
 
+    // ============== Admin: บันทึกพนักงานใหม่ ==============
     document.getElementById('submitNewEmpBtn').addEventListener('click', withLoading(document.getElementById('submitNewEmpBtn'), '⏳ กำลังบันทึก...', async function() {
-      const id = document.getElementById('newEmpId').value.trim();
-      const name = document.getElementById('newEmpName').value.trim();
-      const dept = document.getElementById('newEmpDept').value.trim();
-      const pin = document.getElementById('newEmpPin').value.trim();
-      const branch = document.getElementById('newEmpBranch').value;
-      if (!id || !name || !pin) return alert('กรุณากรอกข้อมูลให้ครบถ้วน');
+      // ข้อมูลของ "พนักงานใหม่" ที่จะเพิ่ม
+      const id = document.getElementById('newEmpId').value.trim();       // รหัสพนักงาน = User สำหรับล็อกอิน
+      const name = document.getElementById('newEmpName').value.trim();   // ชื่อ-นามสกุล ที่แสดงบนหน้าจอ
+      const dept = document.getElementById('newEmpDept').value.trim();   // แผนก/ตำแหน่ง (ไม่บังคับ)
+      const pin = document.getElementById('newEmpPin').value.trim();     // PIN = รหัสผ่านสำหรับล็อกอิน
+      const branch = document.getElementById('newEmpBranch').value;      // สาขาที่สังกัด (ใช้ตรวจรัศมี GPS)
+      if (!id || !name || !pin || !branch) return alert('กรุณากรอก รหัสพนักงาน, ชื่อ-นามสกุล, PIN และเลือกสาขาให้ครบถ้วน');
       try {
+        // newEmpData = ข้อมูลพนักงานใหม่
+        // adminId / pin (ตัวนอก) = User/PIN ของ "แอดมินที่ล็อกอินอยู่" ใช้ยืนยันสิทธิ์ ไม่ใช่ของพนักงานใหม่
         const res = await callWebApi('addEmployee', { newEmpData: { id, name, dept, pin, branch }, adminId: loginIdStr, pin: loginPinStr });
         showStatus(res.message);
         document.getElementById('newEmpId').value = ''; document.getElementById('newEmpName').value = '';
@@ -848,10 +956,69 @@
     function resetEditFields() { activeEditingRowId = null; document.getElementById('editControls').style.display = 'none'; }
     document.getElementById('cancelEditBtn').addEventListener('click', resetEditFields);
 
+    // ============== Admin: เพิ่ม / ลบ สาขา ==============
+    function showBranchManageStatus(message, isError) {
+      const el = document.getElementById('branchManageStatus');
+      el.textContent = message;
+      el.style.color = isError ? 'var(--danger)' : 'var(--success)';
+    }
+
+    document.getElementById('addBranchBtn').addEventListener('click', withLoading(document.getElementById('addBranchBtn'), '⏳ กำลังเพิ่ม...', async function () {
+      const branch = document.getElementById('newBranchName').value.trim();      // ชื่อสาขาใหม่
+      const latitude = document.getElementById('newBranchLat').value.trim();     // พิกัด Latitude
+      const longitude = document.getElementById('newBranchLng').value.trim();    // พิกัด Longitude
+      const radius = document.getElementById('newBranchRadius').value.trim();    // รัศมีที่อนุญาต (เมตร)
+      if (!branch || !latitude || !longitude || !radius) {
+        return showBranchManageStatus('กรุณากรอก ชื่อสาขา, Latitude, Longitude และรัศมี ให้ครบทุกช่อง', true);
+      }
+      try {
+        const res = await callWebApi('addBranch', { branch, latitude, longitude, radius, adminId: loginIdStr, pin: loginPinStr });
+        showBranchManageStatus(res.message, false);
+        document.getElementById('newBranchName').value = '';
+        document.getElementById('newBranchLat').value = '';
+        document.getElementById('newBranchLng').value = '';
+        document.getElementById('newBranchRadius').value = 300;
+        await loadBranchSettings();
+        // แสดงสาขาที่เพิ่งเพิ่มในกล่อง Geo-Fence พร้อมแผนที่ ให้ตรวจดูว่าพิกัดถูกจุด
+        document.getElementById('geoBranchSelect').value = branch;
+        applyBranchSettingsToForm(branch);
+      } catch (err) { showBranchManageStatus('❌ ' + err.message, true); }
+    }));
+
+    // ปุ่ม "ใช้พิกัดปัจจุบันของฉัน" ของฟอร์มเพิ่มสาขา (ใช้ตอนแอดมินยืนอยู่ที่สาขานั้น)
+    document.getElementById('newBranchMyLocationBtn').addEventListener('click', function () {
+      if (!navigator.geolocation) return alert('อุปกรณ์นี้ไม่รองรับ GPS');
+      const btn = this;
+      const original = btn.innerHTML;
+      btn.disabled = true; btn.innerHTML = '⏳ กำลังอ่านพิกัด...';
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        document.getElementById('newBranchLat').value = pos.coords.latitude.toFixed(6);
+        document.getElementById('newBranchLng').value = pos.coords.longitude.toFixed(6);
+        btn.disabled = false; btn.innerHTML = original;
+      }, function () {
+        alert('ไม่สามารถอ่านพิกัดปัจจุบันได้ กรุณาเปิดสิทธิ์ตำแหน่ง');
+        btn.disabled = false; btn.innerHTML = original;
+      }, { enableHighAccuracy: true, timeout: 10000 });
+    });
+
+    document.getElementById('deleteBranchBtn').addEventListener('click', withLoading(document.getElementById('deleteBranchBtn'), '⏳ กำลังลบ...', async function () {
+      const branch = document.getElementById('deleteBranchSelect').value;     // สาขาที่จะลบ
+      if (!branch) return showBranchManageStatus('กรุณาเลือกสาขาที่ต้องการลบ', true);
+      if (!confirm('ยืนยันลบสาขา "' + branch + '" ?\n(ประวัติการลงเวลาเดิมของสาขานี้จะยังอยู่ครบ)')) return;
+      try {
+        const res = await callWebApi('deleteBranch', { branch, adminId: loginIdStr, pin: loginPinStr });
+        showBranchManageStatus(res.message, false);
+        await loadBranchSettings();
+      } catch (err) { showBranchManageStatus('❌ ' + err.message, true); }
+    }));
+
     // ============== Admin: ตั้งค่า Geo-Fence รายสาขา ==============
     async function loadBranchSettings() {
       try {
         branchConfigCache = await callWebApi('getBranches', {});
+        // อัปเดตรายชื่อสาขาใน dropdown ทุกตัวให้ตรงกับชีท Branches ล่าสุด
+        BRANCH_LIST = branchConfigCache.map(b => String(b.branch));
+        initBranchDropdowns();
         applyBranchSettingsToForm(document.getElementById('geoBranchSelect').value);
       } catch (err) {
         document.getElementById('geoStatus').textContent = 'โหลดค่าพิกัดสาขาไม่สำเร็จ: ' + err.message;
@@ -968,7 +1135,8 @@
     }));
 
     window.addEventListener('load', function () {
-      initBranchDropdowns();
+      initBranchDropdowns();     // ใส่รายชื่อสาขาเริ่มต้นไว้ก่อน (หน้าเว็บจะได้ไม่ว่าง)
+      loadBranchList();          // แล้วโหลดรายชื่อจริงจากชีท Branches มาแทน
       initDefaultDateFilter();
       autoSelectAttendanceMode();
       checkDatabaseConnection();
