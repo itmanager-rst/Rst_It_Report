@@ -7193,6 +7193,19 @@
         .pcl .pcl-phone { text-align: left !important; font-size: 12px; font-weight: 700; letter-spacing: .2px; }
         .pcl .pcl-chk { text-align: left !important; font-size: 8.5px; line-height: 1.5; white-space: normal !important; }
         .pcl .pcl-note { background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 6.6mm, #cbd5e1 6.6mm, #cbd5e1 6.8mm); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        /* (r81) รายละเอียดการติดตาม */
+        .sdr-fu-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 12px; }
+        .sdr-fu-bar .form-control { width: auto; padding: 3px 8px; font-size: 12px; }
+        .sdr-fu-bar #sdr-fu-q { min-width: 200px; }
+        .sdr-fu-status { font-size: 11.5px; color: #64748b; }
+        .sdr-fu-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .sdr-fu-table th { position: sticky; top: 0; background: #f1f5f9; text-align: left; padding: 6px 8px; border-bottom: 1px solid #cbd5e1; white-space: nowrap; z-index: 1; }
+        .sdr-fu-table td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+        .sdr-fu-table tr.sdr-fu-day td { background: #f8fafc; font-weight: 700; color: #334155; }
+        .sdr-fu-table td.sdr-fu-note { white-space: pre-wrap; word-break: break-word; min-width: 260px; color: #0f172a; }
+        .sdr-fu-table .sdr-fu-sub { font-size: 11px; color: #64748b; }
+        .sdr-fu-table .sdr-fu-st { font-size: 11px; color: #7c3aed; white-space: nowrap; }
+        .psr-table td.psr-fu-note { text-align: left; white-space: pre-wrap; word-break: break-word; }
         .psr-sign { display: flex; justify-content: space-around; margin-top: 22px; font-size: 11px; line-height: 2; text-align: center; page-break-inside: avoid; }
         @media print {
             body.print-sdr > *:not(#print-sdr-area) { display: none !important; }
@@ -7350,6 +7363,7 @@
                     <label>เซลล์</label>
                     <select id="sdr-print-person" class="form-control"><option value="">ทุกคน (ภาพรวมทีม + แยกรายคน)</option></select>
                     <label class="sdr-print-check"><input type="checkbox" id="sdr-print-pagebreak" checked> ขึ้นหน้าใหม่ทุกคน</label>
+                    <label class="sdr-print-check" title="ใบสรุปรายวันของแต่ละคนจะมีตารางข้อความที่เซลล์บันทึกตอนติดตามลูกค้าต่อท้าย"><input type="checkbox" id="sdr-print-fu" checked> แนบรายละเอียดการติดตาม</label>
                     <div class="sdr-print-btns">
                         <button type="button" class="btn btn-primary" id="btn-sdr-print" onclick="sdrPrintDaily()">🖨️ พิมพ์สรุปรายวัน</button>
                         <button type="button" class="btn btn-secondary" id="btn-sdr-print-new" onclick="sdrPrintNewCustomers()" title="รายชื่อลูกค้าที่เซลล์เพิ่มเองตามช่วงวันที่และเซลล์ที่เลือก (ไม่รวม ManyChat / LINE กลุ่ม / นำเข้า Excel)">📋 พิมพ์รายชื่อลูกค้าใหม่</button>
@@ -7360,6 +7374,16 @@
                 <div class="table-responsive" style="max-height:45vh; margin-top:6px;" id="sdr-summary"></div>
                 <div class="bi-section-title" id="sdr-daily-title" style="margin-top:12px;">📅 แยกรายวัน × รายคน</div>
                 <div class="table-responsive" style="max-height:55vh; margin-top:6px;" id="sdr-daily"></div>
+                <div class="bi-section-title" style="margin-top:14px;">📝 รายละเอียดการติดตาม (ข้อความที่เซลล์บันทึก)</div>
+                <div class="sdr-fu-bar">
+                    <label>เซลล์</label>
+                    <select id="sdr-fu-person" class="form-control" onchange="sdrFuRender_()"><option value="">ทุกคน</option></select>
+                    <input type="text" id="sdr-fu-q" class="form-control" placeholder="ค้นชื่อลูกค้า / เบอร์ / ข้อความ..." oninput="sdrFuRender_()">
+                    <label class="sdr-print-check"><input type="checkbox" id="sdr-fu-only-note" onchange="sdrFuRender_()"> เฉพาะที่มีข้อความ</label>
+                    <button type="button" class="btn btn-primary" id="btn-sdr-fu-load" onclick="sdrLoadFollowDetails()">📝 แสดงรายละเอียด</button>
+                    <span class="sdr-fu-status" id="sdr-fu-status">ช่วงวันที่เดียวกับรายงานด้านบน</span>
+                </div>
+                <div class="table-responsive" style="max-height:65vh; margin-top:6px;" id="sdr-fu"></div>
                 <div class="sdr-note" id="sdr-note"></div>`;
             return card;
         }
@@ -7398,6 +7422,7 @@
                     '• <b>นัดในปฏิทิน</b> = ลูกค้าที่มีวันนัดติดตามตรงกับวันนั้น (เหมือนหน้าปฏิทิน) นับให้คนที่ติดตามลูกค้ารายนั้นล่าสุด<br>' +
                     '• สถานะลูกค้า (จอง / รอปิดการขาย ฯลฯ) ดูที่การ์ด <b>🔄 สถานะลูกค้าแยกตามช่องทาง</b>';
                 sdrRender_();
+                sdrFuSyncRange_();
                 if (typeof stRender_ === 'function') stRender_();
             }, err => {
                 if (seq !== sdrSeq) return;
@@ -7615,22 +7640,141 @@
                 metrics.map(m => `<td>${(total(m.key) / (days.length || 1)).toLocaleString('th-TH', { maximumFractionDigits: 1 })}</td>`).join('') + '</tr>';
             return html + '</tbody></table>';
         }
+        /* ---------- (r81) 📝 รายละเอียดการติดตาม (ข้อความที่เซลล์บันทึกแต่ละครั้ง) ----------
+           ข้อมูล: getSalesMetricDetail metric 'followups' (1 แถว = 1 ครั้งที่บันทึกติดตาม — กติกาเดียวกับคอลัมน์ "ติดตามรวม")
+           Code.gs r81: ส่ง limit ได้สูงสุด 3000 + metricStatusFrom/To · บนจอ = ส่วนท้ายการ์ด 👥 (กดโหลดเอง)
+           ใบพิมพ์สรุปรายวัน = ต่อท้ายหน้าของแต่ละคน (ติ๊ก "แนบรายละเอียดการติดตาม") */
+        let sdrFuData = null, sdrFuBusy = false;
+        function sdrFetchFollowDetails_(start, end) {
+            return fetch(WEB_APP_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'getSalesMetricDetail', payload: { startDate: start, endDate: end, metric: 'followups', person: '', limit: 3000 } })
+            }).then(res => res.json()).then(res => {
+                if (!res || !res.success) throw new Error((res && res.message) || 'ไม่ได้รับข้อมูล');
+                const rows = (res.rows || []).slice();
+                rows.sort((a, b) => String(a.metricDate || '').localeCompare(String(b.metricDate || '')) || String(a.metricLoggedAt || '').localeCompare(String(b.metricLoggedAt || '')));
+                res.rows = rows;
+                return res;
+            });
+        }
+        function sdrFuTime_(x) {
+            const t = x && x.metricLoggedAt;
+            if (!t) return '';
+            const d = new Date(t);
+            return isNaN(d) ? '' : d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+        }
+        function sdrFuStatus_(x) {
+            const to = x.metricStatusTo || '';
+            return to ? (x.metricStatusFrom || '-') + ' → ' + to : '';
+        }
+        function sdrFuTypeLabel_(x) {
+            const t = x.metricFollowupType || x.metricType || '';
+            return (typeof FOLLOW_TYPE_LABEL !== 'undefined' && FOLLOW_TYPE_LABEL[t]) || t || '-';
+        }
+        function sdrFuSyncRange_() {
+            if (!sdrFuData) return;
+            const s = document.getElementById('sdr-start-date'), e = document.getElementById('sdr-end-date');
+            if (!s || !e) return;
+            if (sdrFuData.start !== s.value || sdrFuData.end !== e.value) sdrLoadFollowDetails();
+        }
+        function sdrLoadFollowDetails() {
+            if (sdrFuBusy) return;
+            sdrInitRange_();
+            const s = document.getElementById('sdr-start-date').value, e = document.getElementById('sdr-end-date').value;
+            const btn = document.getElementById('btn-sdr-fu-load'), st = document.getElementById('sdr-fu-status');
+            sdrFuBusy = true; btn.disabled = true; btn.innerHTML = '⏳ กำลังโหลด...';
+            st.textContent = `กำลังโหลดรายละเอียด ${s} ถึง ${e}...`;
+            sdrFetchFollowDetails_(s, e).then(res => {
+                sdrFuData = { start: s, end: e, rows: res.rows || [], truncated: !!res.truncated };
+                const sel = document.getElementById('sdr-fu-person');
+                const cur = sel.value;
+                const names = [...new Set(sdrFuData.rows.map(x => x.metricPerson).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'th'));
+                sel.innerHTML = '<option value="">ทุกคน</option>' + names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+                if (names.indexOf(cur) !== -1) sel.value = cur;
+                sdrFuRender_();
+            }).catch(err => {
+                st.textContent = '❌ โหลดไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้');
+            }).finally(() => { sdrFuBusy = false; btn.disabled = false; btn.innerHTML = '🔄 โหลดใหม่'; });
+        }
+        function sdrFuRender_() {
+            const box = document.getElementById('sdr-fu'), st = document.getElementById('sdr-fu-status');
+            if (!box || !sdrFuData) return;
+            const person = document.getElementById('sdr-fu-person').value;
+            const q = document.getElementById('sdr-fu-q').value.trim().toLowerCase();
+            const onlyNote = document.getElementById('sdr-fu-only-note').checked;
+            const qDigits = q.replace(/\D/g, '');
+            const list = sdrFuData.rows.filter(x => {
+                if (person && x.metricPerson !== person) return false;
+                if (onlyNote && !String(x.metricNote || '').trim()) return false;
+                if (!q) return true;
+                const hay = [x.name, x.metricNote, x.metricPerson].join(' ').toLowerCase();
+                return hay.indexOf(q) !== -1 || (qDigits.length >= 3 && String(x.phone || '').replace(/\D/g, '').indexOf(qDigits) !== -1);
+            }).slice().reverse(); // ล่าสุดอยู่บน
+            st.textContent = `ช่วงวันที่ ${sdrFuData.start} ถึง ${sdrFuData.end} · แสดง ${list.length.toLocaleString()} จาก ${sdrFuData.rows.length.toLocaleString()} ครั้ง` +
+                (sdrFuData.truncated ? ' · ⚠️ ข้อมูลเกิน 3,000 ครั้ง แสดงเฉพาะส่วนหนึ่ง — เลือกช่วงวันที่สั้นลง' : '');
+            if (!list.length) { box.innerHTML = '<div style="padding:16px; text-align:center; color:#94a3b8;">ไม่มีรายการ</div>'; return; }
+            let html = '<table class="sdr-fu-table"><thead><tr><th>เวลา</th><th>เซลล์</th><th>ลูกค้า</th><th>รูปแบบ</th><th>รายละเอียดที่เซลล์บันทึก</th></tr></thead><tbody>';
+            let day = null;
+            list.forEach(x => {
+                if (x.metricDate !== day) {
+                    day = x.metricDate;
+                    const cnt = list.filter(y => y.metricDate === day).length;
+                    html += `<tr class="sdr-fu-day"><td colspan="5">📅 ${escapeHtml(sdrPrintDayLabel_(day))} — ${cnt.toLocaleString()} ครั้ง</td></tr>`;
+                }
+                const stx = sdrFuStatus_(x);
+                html += `<tr><td style="white-space:nowrap;">${escapeHtml(sdrFuTime_(x) || '-')}</td><td style="white-space:nowrap;">${escapeHtml(x.metricPerson || '-')}</td>` +
+                    `<td><b>${escapeHtml(x.name || '-')}</b><div class="sdr-fu-sub">${escapeHtml(x.phone || '')}${x.type ? ' · ' + escapeHtml(x.type) : ''}</div></td>` +
+                    `<td style="white-space:nowrap;">${escapeHtml(sdrFuTypeLabel_(x))}${stx ? `<div class="sdr-fu-st">🔄 ${escapeHtml(stx)}</div>` : ''}</td>` +
+                    `<td class="sdr-fu-note">${String(x.metricNote || '').trim() ? escapeHtml(x.metricNote) : '<span style="color:#cbd5e1;">—</span>'}</td></tr>`;
+            });
+            box.innerHTML = html + '</tbody></table>';
+        }
+        // ตารางรายละเอียดการติดตามในใบพิมพ์สรุปรายวันของแต่ละคน
+        function sdrFuPrintBlock_(fu, name, single) {
+            if (fu.failed) return '<div class="psr-h2">📝 รายละเอียดการติดตาม</div><div class="pnc-warn">⚠️ โหลดรายละเอียดการติดตามไม่สำเร็จ (ต้อง Deploy Code.gs r81 หรือเชื่อมต่อไม่ได้)</div>';
+            const list = (fu.rows || []).filter(x => x.metricPerson === name);
+            const warn = fu.truncated ? '<div class="pnc-warn">⚠️ รายละเอียดการติดตามของทั้งทีมเกิน 3,000 ครั้ง อาจไม่ครบ — พิมพ์ช่วงวันที่สั้นลง</div>' : '';
+            if (!list.length) return `<div class="psr-h2">📝 รายละเอียดการติดตาม</div>${warn}<div class="psr-empty">ไม่มีการบันทึกติดตามในช่วงวันที่นี้</div>`;
+            let html = `<div class="psr-h2">📝 รายละเอียดการติดตาม (${list.length.toLocaleString()} ครั้ง)</div>${warn}` +
+                '<table class="psr-table pnc-table"><thead><tr><th class="psr-l" style="width:24px;">#</th><th class="psr-l" style="width:46px;">เวลา</th>' +
+                '<th class="psr-l" style="width:22%;">ลูกค้า</th><th class="psr-l" style="width:110px;">รูปแบบ / สถานะ</th><th class="psr-l">รายละเอียดที่บันทึก</th></tr></thead><tbody>';
+            let day = null, n = 0;
+            list.forEach(x => {
+                if (!single && x.metricDate !== day) {
+                    day = x.metricDate;
+                    html += `<tr class="pnc-day"><td colspan="5">📅 ${escapeHtml(sdrPrintDayLabel_(day))} — ${list.filter(y => y.metricDate === day).length} ครั้ง</td></tr>`;
+                }
+                n++;
+                const stx = sdrFuStatus_(x);
+                html += `<tr><td class="psr-l">${n}</td><td class="psr-l">${escapeHtml(sdrFuTime_(x) || '-')}</td>` +
+                    `<td class="psr-wrap"><b>${escapeHtml(x.name || '-')}</b><br>${escapeHtml(x.phone || '')}</td>` +
+                    `<td class="psr-wrap">${escapeHtml(sdrFuTypeLabel_(x))}${stx ? '<br>🔄 ' + escapeHtml(stx) : ''}</td>` +
+                    `<td class="psr-fu-note">${escapeHtml(String(x.metricNote || '').trim() || '-')}</td></tr>`;
+            });
+            return html + '</tbody></table>';
+        }
         function sdrPrintDaily() {
             if (sdrPrintBusy) return;
             const r = sdrPrintRangeDates_(sdrPrintRange);
-            if (sdrData && sdrData.range && sdrData.range.startDate === r.start && sdrData.range.endDate === r.end) { sdrPrintRender_(sdrData); return; }
+            const withFu = !!(document.getElementById('sdr-print-fu') || {}).checked; // (r81)
+            const cached = sdrData && sdrData.range && sdrData.range.startDate === r.start && sdrData.range.endDate === r.end;
+            if (cached && !withFu) { sdrPrintRender_(sdrData); return; }
             const btn = document.getElementById('btn-sdr-print');
             const oldHtml = btn.innerHTML;
             sdrPrintBusy = true; btn.disabled = true; btn.innerHTML = '⏳ กำลังโหลดข้อมูล...';
-            fetch(WEB_APP_URL, {
+            const pData = cached ? Promise.resolve(sdrData) : fetch(WEB_APP_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify({ action: 'getSalesDailyReport', payload: { startDate: r.start, endDate: r.end } })
-            })
-            .then(res => res.json())
+            }).then(res => res.json());
+            pData
             .then(res => {
                 if (!res || !res.success) throw new Error((res && res.message) || 'ไม่ได้รับข้อมูล');
-                sdrPrintRender_(res);
+                if (!withFu) return sdrPrintRender_(res);
+                btn.innerHTML = '⏳ กำลังโหลดรายละเอียดการติดตาม...';
+                return sdrFetchFollowDetails_(r.start, r.end)
+                    .then(fu => sdrPrintRender_(res, fu), () => sdrPrintRender_(res, { rows: [], failed: true }));
             })
             .catch(err => alert('❌ โหลดข้อมูลสำหรับพิมพ์ไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')))
             .finally(() => { sdrPrintBusy = false; btn.disabled = false; btn.innerHTML = oldHtml; });
@@ -7862,7 +8006,7 @@
             window.addEventListener('afterprint', done);
             setTimeout(() => { window.print(); setTimeout(done, 1000); }, 50);
         }
-        function sdrPrintRender_(data) {
+        function sdrPrintRender_(data, fu) {
             const range = data.range || sdrPrintRangeDates_(sdrPrintRange);
             const days = sdrDaysInRange_(range.startDate || range.start, range.endDate || range.end);
             const single = days.length === 1;
@@ -7912,6 +8056,7 @@
                 daily.filter(r => r.person === name).forEach(r => { map[r.date] = r; });
                 sections.push(`<div class="psr-section">${head('สรุปผลงาน' + rangeName + ': ' + name, '')}` +
                     `${sdrPrintDayTable_(days, map, metrics, true)}` +
+                    (fu ? sdrFuPrintBlock_(fu, name, single) : '') +
                     `<div class="psr-h2">📝 สรุป / ปัญหา / แผนวันถัดไป</div><div class="psr-lines"><span></span><span></span><span></span></div>` +
                     `${sign}${onlyPerson ? legend : ''}</div>`);
             });
