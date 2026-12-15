@@ -830,6 +830,7 @@
                     <div style="display:flex; align-items:center; gap:10px;">
                         <span style="font-size: 11px; font-weight: normal; color: #94a3b8;" id="sort-indicator"></span>
                         <span style="font-size: 12px; font-weight: normal; color: #64748b;" id="page-info">หน้า 1</span>
+                        <button type="button" class="btn btn-primary" id="btn-print-call-list" style="padding:4px 10px; font-size:11.5px;" onclick="printCallList()" title="พิมพ์ชื่อ + เบอร์ของผลค้นหาทั้งหมด พร้อมช่องว่างให้เขียนผลติดตาม">🖨️ พิมพ์รายชื่อโทร</button>
                         <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:11.5px;" onclick="openTableSettingsModal()">⚙️ ตั้งค่าตาราง</button>
                     </div>
                 </div>
@@ -6466,14 +6467,14 @@
         /* (r47) Export CSV ตามตัวกรอง — ดึงทุกหน้าจากเซิร์ฟเวอร์ (ไม่ใช่แค่ 20/40 แถวที่แสดงในหน้าปัจจุบัน) */
         let _exportCsvRunning = false;
         let lastSearchSnapshot_ = null;
-        async function fetchAllFilteredRows_(onProgress) {
+        async function fetchAllFilteredRows_(onProgress, maxRows) {
             const snap = lastSearchSnapshot_;
             const filters = snap ? snap.filters : buildSearchFilters_();
             const sortBy = snap ? snap.sortBy : determineSortBy();
             let pageSize = 500;
             let page = 1, total = Infinity, guard = 0;
             const all = [], seen = new Set();
-            while (all.length < total && guard++ < 2000) {
+            while (all.length < total && all.length < (maxRows || Infinity) && guard++ < 2000) {
                 const res = await fetch(WEB_APP_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -6495,6 +6496,90 @@
             }
             all._serverTotal = total;
             return all;
+        }
+        /* ---------- (r80) 🖨️ พิมพ์รายชื่อโทร จากหน้า 📊 ประวัติ / ค้นหา ----------
+           พิมพ์ผลค้นหาตามตัวกรองล่าสุด (ทุกหน้า ไม่ใช่แค่หน้าที่เห็น) สูงสุด CALL_LIST_MAX ราย
+           ใบพิมพ์ A4 แนวตั้ง: ชื่อ / เบอร์ / ข้อมูลย่อ (ช่องทาง · สินค้า · พื้นที่) + ช่องว่างกว้างให้เซลล์เขียนผลติดตาม
+           ใช้ทุกเช้า: กรอง "วันที่บันทึก" = เมื่อวาน + ช่องทาง Facebook แล้วกดพิมพ์ แทนการจดจากหน้า Facebook */
+        const CALL_LIST_MAX = 300;
+        let _callListRunning = false;
+        async function printCallList() {
+            if (_callListRunning) return;
+            if (!lastSearchSnapshot_ || !lastSearchSnapshot_.total) {
+                alert('ยังไม่มีรายชื่อให้พิมพ์ — ตั้งตัวกรองแล้วกด 🚀 ค้นหาข้อมูล ก่อน');
+                return;
+            }
+            if (JSON.stringify(buildSearchFilters_()) !== JSON.stringify(lastSearchSnapshot_.filters)
+                && !confirm('เงื่อนไขในช่องกรองถูกเปลี่ยนหลังค้นหาครั้งล่าสุด\n\nจะพิมพ์ตามผลค้นหาครั้งล่าสุด (ที่เห็นในตาราง) — ถ้าต้องการเงื่อนไขใหม่ ให้กด "ยกเลิก" แล้วกด 🚀 ค้นหาข้อมูล ก่อน')) {
+                return;
+            }
+            const total = Number(lastSearchSnapshot_.total) || 0;
+            if (total > CALL_LIST_MAX && !confirm(`ผลค้นหามี ${total.toLocaleString()} ราย — พิมพ์ได้ครั้งละไม่เกิน ${CALL_LIST_MAX} ราย\n\nกด "ตกลง" เพื่อพิมพ์ ${CALL_LIST_MAX} รายแรก (ตามการเรียงในตาราง) หรือ "ยกเลิก" แล้วกรองให้แคบลง`)) {
+                return;
+            }
+            _callListRunning = true;
+            const btn = document.getElementById('btn-print-call-list');
+            const btnHtml = btn ? btn.innerHTML : '';
+            if (btn) { btn.disabled = true; btn.innerHTML = '⏳ กำลังเตรียม...'; }
+            try {
+                let rows;
+                if (total <= currentRenderedData.length) rows = currentRenderedData.slice(); // อยู่ในหน้าเดียวแล้ว ไม่ต้องดึงใหม่
+                else rows = await fetchAllFilteredRows_((got, t) => { if (btn) btn.innerHTML = `⏳ ${got.toLocaleString()} / ${Math.min(t, CALL_LIST_MAX).toLocaleString()}`; }, CALL_LIST_MAX);
+                rows = rows.slice(0, CALL_LIST_MAX);
+                if (!rows.length) { alert('ไม่มีรายชื่อให้พิมพ์'); return; }
+                callListRender_(rows, lastSearchSnapshot_.filters, total);
+            } catch (err) {
+                alert('❌ เตรียมรายชื่อไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
+            } finally {
+                _callListRunning = false;
+                if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; }
+            }
+        }
+        function callListFilterText_(f) {
+            f = f || {};
+            const d = iso => { try { return new Date(iso + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }); } catch (e) { return iso; } };
+            const range = (a, b) => a && b ? (a === b ? d(a) : d(a) + ' – ' + d(b)) : (a ? 'ตั้งแต่ ' + d(a) : 'ถึง ' + d(b));
+            const out = [];
+            if (f.startDate || f.endDate) out.push('วันที่บันทึก ' + range(f.startDate, f.endDate));
+            if (f.followupStartDate || f.followupEndDate) out.push('ติดตามล่าสุด ' + range(f.followupStartDate, f.followupEndDate));
+            if (f.appdate) out.push('วันนัด ' + d(f.appdate));
+            if (f.leadSource) out.push('ช่องทาง ' + (f.leadSource === '__none__' ? '(ยังไม่ระบุ)' : f.leadSource));
+            if (f.types && f.types.length) out.push('กลุ่ม ' + f.types.join(', '));
+            if (f.customerGroup) out.push('ประเภท ' + (f.customerGroup === '__none__' ? '(ยังไม่ระบุ)' : f.customerGroup));
+            if (f.productCategory) out.push('สินค้า ' + f.productCategory + (f.productModel ? ' ' + f.productModel : ''));
+            const area = [f.subdistrict && 'ต.' + f.subdistrict, f.district && 'อ.' + f.district, f.province && 'จ.' + f.province].filter(Boolean).join(' ');
+            if (area) out.push(area);
+            if (f.updatedBy) out.push('ผู้อัปเดต ' + (f.updatedBy === '__none__' ? '(ยังไม่มี)' : f.updatedBy));
+            if (f.keyword) out.push('ชื่อ "' + f.keyword + '"');
+            if (f.note) out.push('หมายเหตุ "' + f.note + '"');
+            return out.join(' · ') || 'ทุกรายการ';
+        }
+        function callListRender_(rows, filters, total) {
+            const printedAt = new Date().toLocaleString('th-TH', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const info = x => {
+                const prod = getRowProductParts(x);
+                const prodTxt = [prod.category, prod.model].filter(v => v && v !== '-').join(' ');
+                const area = [x.subdistrict && 'ต.' + x.subdistrict, x.district && 'อ.' + x.district, x.province && 'จ.' + x.province].filter(Boolean).join(' ');
+                return [leadSourceText_(x), prodTxt, area].filter(Boolean).join(' · ');
+            };
+            const body = rows.map((x, i) => {
+                const fb = !x.phone && x.facebook ? `<div class="pcl-sub">FB: ${escapeHtml(x.facebook)}</div>` : '';
+                const extra = info(x);
+                return `<tr><td class="pcl-no">${i + 1}</td>` +
+                    `<td class="pcl-name">${escapeHtml(x.name || '-')}${fb}${extra ? `<div class="pcl-sub">${escapeHtml(extra)}</div>` : ''}</td>` +
+                    `<td class="pcl-phone">${escapeHtml(x.phone || '-')}</td>` +
+                    `<td class="pcl-chk">□ รับสาย<br>□ ไม่รับ<br>□ นัดแล้ว</td><td class="pcl-note"></td></tr>`;
+            }).join('');
+            const more = total > rows.length ? ` (จากผลค้นหาทั้งหมด ${total.toLocaleString()} ราย)` : '';
+            const html = `<div class="psr-section pcl">
+                <div class="psr-head"><div class="psr-title">📞 รายชื่อลูกค้าสำหรับติดตาม</div>
+                <div class="psr-sub">${escapeHtml(callListFilterText_(filters))} · รวม ${rows.length.toLocaleString()} ราย${escapeHtml(more)}</div>
+                <div class="psr-meta">พิมพ์โดย ${escapeHtml(currentUserDisplayLabel_() || '-')} · ${escapeHtml(printedAt)} · เอกสารภายใน ห้ามเผยแพร่</div></div>
+                <div class="pcl-owner">เซลล์ผู้ติดตาม ........................................................ วันที่ติดตาม ........./........./.........</div>
+                <table class="psr-table pcl-table"><thead><tr><th>#</th><th style="text-align:left;">ชื่อ - นามสกุล</th><th>เบอร์โทร</th><th>ผล</th><th style="text-align:left;">รายละเอียด / หมายเหตุ (เขียน)</th></tr></thead>
+                <tbody>${body}</tbody></table>
+                <div class="psr-sign"><div>ลงชื่อ ........................................ เซลล์</div><div>ลงชื่อ ........................................ หัวหน้า / ผู้ตรวจ</div></div></div>`;
+            sdrOpenPrint_([html], false, 'portrait');
         }
         async function exportFilteredCSV() {
             if (currentRole !== 'admin') {
@@ -7095,6 +7180,19 @@
         .psr-table.pnc-table td { vertical-align: top; }
         .psr-table tr.pnc-day td { background: #f1f5f9; font-weight: 700; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         .pnc-warn { font-size: 10px; color: #b91c1c; margin: 2px 0 6px; }
+        /* (r80) ใบรายชื่อโทร (A4 แนวตั้ง) */
+        .pcl .pcl-owner { font-size: 11px; margin: 4px 0 8px; }
+        .pcl .pcl-table { font-size: 11px; table-layout: fixed; }
+        .pcl .pcl-table thead { display: table-header-group; }
+        .pcl .pcl-table th:nth-child(1) { width: 24px; } .pcl .pcl-table th:nth-child(2) { width: 30%; }
+        .pcl .pcl-table th:nth-child(3) { width: 92px; } .pcl .pcl-table th:nth-child(4) { width: 58px; }
+        .pcl .pcl-table td { vertical-align: top; height: 15mm; padding: 3px 5px; }
+        .pcl .pcl-no { text-align: center !important; }
+        .pcl .pcl-name { text-align: left !important; white-space: normal !important; font-weight: 600; word-break: break-word; }
+        .pcl .pcl-sub { font-weight: normal; font-size: 9px; color: #334155; margin-top: 2px; }
+        .pcl .pcl-phone { text-align: left !important; font-size: 12px; font-weight: 700; letter-spacing: .2px; }
+        .pcl .pcl-chk { text-align: left !important; font-size: 8.5px; line-height: 1.5; white-space: normal !important; }
+        .pcl .pcl-note { background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 6.6mm, #cbd5e1 6.6mm, #cbd5e1 6.8mm); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         .psr-sign { display: flex; justify-content: space-around; margin-top: 22px; font-size: 11px; line-height: 2; text-align: center; page-break-inside: avoid; }
         @media print {
             body.print-sdr > *:not(#print-sdr-area) { display: none !important; }
@@ -7747,7 +7845,7 @@
             sdrOpenPrint_(sections, pageBreak);
         }
         // เปิดหน้าต่างพิมพ์ด้วย #print-sdr-area (A4 แนวนอน) — ใช้กลไกเดียวกับ sdrPrintRender_
-        function sdrOpenPrint_(sections, pageBreak) {
+        function sdrOpenPrint_(sections, pageBreak, orientation) {
             let area = document.getElementById('print-sdr-area');
             if (!area) { area = document.createElement('div'); area.id = 'print-sdr-area'; document.body.appendChild(area); }
             area.className = pageBreak ? 'psr-break' : '';
@@ -7755,7 +7853,7 @@
             document.body.classList.add('print-sdr');
             let pageStyle = document.getElementById('psr-page-style');
             if (!pageStyle) { pageStyle = document.createElement('style'); pageStyle.id = 'psr-page-style'; document.head.appendChild(pageStyle); }
-            pageStyle.textContent = '@page { size: A4 landscape; margin: 10mm; }';
+            pageStyle.textContent = '@page { size: A4 ' + (orientation === 'portrait' ? 'portrait' : 'landscape') + '; margin: 10mm; }';
             const done = () => {
                 document.body.classList.remove('print-sdr');
                 const ps = document.getElementById('psr-page-style'); if (ps) ps.textContent = '';
