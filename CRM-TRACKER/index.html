@@ -7401,6 +7401,11 @@
             const seq = ++sdrSeq;
             btn.disabled = true;
             status.textContent = '⏳ กำลังโหลดรายงาน...';
+            // (r82) เปลี่ยนช่วงวันที่ → ล้างตารางเดิมทันที (เดิมตัวเลขของช่วงเก่าค้างอยู่จนเซิร์ฟเวอร์ตอบ ดูเหมือนกดแล้วไม่เปลี่ยน)
+            if (!sdrData || !sdrData.range || sdrData.range.startDate !== s.value || sdrData.range.endDate !== e.value) {
+                const ld = `<div style="text-align:center; color:#94a3b8; padding:20px;">⏳ กำลังโหลดข้อมูลช่วง ${escapeHtml(s.value)} ถึง ${escapeHtml(e.value)}...</div>`;
+                ['sdr-summary', 'sdr-daily'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ld; });
+            }
             if (typeof stRender_ === 'function') stRender_('loading');
             rpSwr_('getSalesDailyReport', { s: s.value, e: e.value }, () => rpFromBundle_('sales', s.value, e.value, undefined, () => fetch(WEB_APP_URL, {
                 method: 'POST',
@@ -7421,6 +7426,12 @@
                     '• คอลัมน์ 📞 โทร / 💬 แชท / 🤝 เข้าพบ ฯลฯ = จำนวนครั้งที่บันทึกการติดตามแต่ละรูปแบบ · <b>ติดตามรวม</b> = ทุกรูปแบบ<br>' +
                     '• <b>นัดในปฏิทิน</b> = ลูกค้าที่มีวันนัดติดตามตรงกับวันนั้น (เหมือนหน้าปฏิทิน) นับให้คนที่ติดตามลูกค้ารายนั้นล่าสุด<br>' +
                     '• สถานะลูกค้า (จอง / รอปิดการขาย ฯลฯ) ดูที่การ์ด <b>🔄 สถานะลูกค้าแยกตามช่องทาง</b>';
+                // (r82) ตัวเลขชุดเดิมที่เก็บไว้ (ในเครื่อง / ผลเก่าก่อน sync ล่าสุด) → บอกให้ชัด แล้วขอตัวเลขล่าสุดต่อให้เอง
+                if (resData._localCache) status.textContent += ' · ⏳ กำลังอัปเดตตัวเลขล่าสุด…';
+                else if (resData.stale) {
+                    status.textContent += ' · ⏳ กำลังคำนวณตัวเลขล่าสุด…';
+                    if (!(opts && opts.noCache)) setTimeout(() => { if (seq === sdrSeq) fetchSalesDailyReport({ noCache: true }); }, 0);
+                }
                 sdrRender_();
                 sdrFuSyncRange_();
                 if (typeof stRender_ === 'function') stRender_();
@@ -8305,7 +8316,7 @@
         }
         function rpOnRangeInput_() {
             clearTimeout(rpRangeTimer);
-            rpRangeTimer = setTimeout(() => rpRefreshAll(false), 450);
+            rpRangeTimer = setTimeout(() => rpRefreshAll(false), 1200); // (r82) เดิม 450 — เปลี่ยนวันเริ่มแล้วต่อด้วยวันสิ้นสุด = ดึงครั้งเดียว
         }
         function rpMarkPreset_() {
             const r = rpRange_();
@@ -8868,8 +8879,7 @@
             if (!body) return;
             const r = rpRange_();
             const seq = ++leadSourceSeq_;
-            body.innerHTML = '<div style="text-align:center; color:#94a3b8; padding:20px;">⏳ กำลังโหลด...</div>';
-            status.textContent = '';
+            if (!(opts && opts.keep)) { body.innerHTML = '<div style="text-align:center; color:#94a3b8; padding:20px;">⏳ กำลังโหลด...</div>'; status.textContent = ''; }
             rpSwr_('getLeadSourceReport', { s: r.start, e: r.end }, () => rpFromBundle_('leadSource', r.start, r.end, undefined, () => fetch(WEB_APP_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -8881,7 +8891,8 @@
                     throw new Error(msg.indexOf('Invalid Action') !== -1 ? msg + ' — ต้อง Deploy Code.gs r54 ก่อน' : msg);
                 }
                 leadSourceData_ = res;
-                status.textContent = `อัปเดตเมื่อ ${res.generatedAt || '-'}${res.cached ? ' (แคช)' : ''}` +
+                if (res.stale && !res._localCache && !(opts && opts.noCache)) setTimeout(() => { if (seq === leadSourceSeq_) fetchLeadSourceReport({ noCache: true, keep: true }); }, 0); // (r82)
+                status.textContent = (res._localCache || res.stale ? '⏳ กำลังอัปเดตตัวเลขล่าสุด… · ' : '') + `อัปเดตเมื่อ ${res.generatedAt || '-'}${res.cached ? ' (แคช)' : ''}` +
                     (res.hasLeadSourceColumn === false ? ' · ⚠️ ฐานข้อมูลรายงานยังไม่มีคอลัมน์ช่องทาง (รอ sync รอบถัดไปหลัง deploy) — ตอนนี้แยกได้แค่ Facebook/ไม่ระบุ' : '');
                 renderLeadSourceReport_();
             }, err => {
