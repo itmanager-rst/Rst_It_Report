@@ -6467,9 +6467,9 @@
         /* (r47) Export CSV ตามตัวกรอง — ดึงทุกหน้าจากเซิร์ฟเวอร์ (ไม่ใช่แค่ 20/40 แถวที่แสดงในหน้าปัจจุบัน) */
         let _exportCsvRunning = false;
         let lastSearchSnapshot_ = null;
-        async function fetchAllFilteredRows_(onProgress, maxRows) {
+        async function fetchAllFilteredRows_(onProgress, maxRows, filtersOverride) {
             const snap = lastSearchSnapshot_;
-            const filters = snap ? snap.filters : buildSearchFilters_();
+            const filters = filtersOverride || (snap ? snap.filters : buildSearchFilters_()); // (r85) filtersOverride
             const sortBy = snap ? snap.sortBy : determineSortBy();
             let pageSize = 500;
             let page = 1, total = Infinity, guard = 0;
@@ -6514,20 +6514,51 @@
                 return;
             }
             const total = Number(lastSearchSnapshot_.total) || 0;
-            if (total > CALL_LIST_MAX && !confirm(`ผลค้นหามี ${total.toLocaleString()} ราย — พิมพ์ได้ครั้งละไม่เกิน ${CALL_LIST_MAX} ราย\n\nกด "ตกลง" เพื่อพิมพ์ ${CALL_LIST_MAX} รายแรก (ตามการเรียงในตาราง) หรือ "ยกเลิก" แล้วกรองให้แคบลง`)) {
-                return;
-            }
             _callListRunning = true;
             const btn = document.getElementById('btn-print-call-list');
             const btnHtml = btn ? btn.innerHTML : '';
             if (btn) { btn.disabled = true; btn.innerHTML = '⏳ กำลังเตรียม...'; }
             try {
+                const f = lastSearchSnapshot_.filters || {};
+                const FETCH_CAP = 800;
                 let rows;
                 if (total <= currentRenderedData.length) rows = currentRenderedData.slice(); // อยู่ในหน้าเดียวแล้ว ไม่ต้องดึงใหม่
-                else rows = await fetchAllFilteredRows_((got, t) => { if (btn) btn.innerHTML = `⏳ ${got.toLocaleString()} / ${Math.min(t, CALL_LIST_MAX).toLocaleString()}`; }, CALL_LIST_MAX);
+                else rows = await fetchAllFilteredRows_((got, t) => { if (btn) btn.innerHTML = `⏳ ${got.toLocaleString()} / ${Math.min(t, FETCH_CAP).toLocaleString()}`; }, FETCH_CAP);
+                // (r85) กรอง "วันที่บันทึก" → รวมรายที่ "ติดตามล่าสุด" อยู่ในช่วงเดียวกันด้วย
+                //       (ลูกค้าเดิมที่ส่งเบอร์/ข้อมูลซ้ำ ระบบเพิ่มในรายชื่อเดิม วันที่บันทึกจึงเป็นวันเก่า แต่วันติดตามล่าสุด = วันที่ส่งมา)
+                let addedRepeat = 0;
+                const dateFiltered = !!(f.startDate || f.endDate);
+                if (dateFiltered && !f.followupStartDate && !f.followupEndDate) {
+                    if (btn) btn.innerHTML = '⏳ รวมลูกค้าเดิมที่ส่งซ้ำ...';
+                    const f2 = Object.assign({}, f, { startDate: '', endDate: '', followupStartDate: f.startDate || '', followupEndDate: f.endDate || '' });
+                    const extra = await fetchAllFilteredRows_(null, FETCH_CAP, f2);
+                    const seen = new Set(rows.map(x => x.raw_key || (x.phone + '|' + x.name)));
+                    extra.forEach(x => {
+                        const k = x.raw_key || (x.phone + '|' + x.name);
+                        if (seen.has(k)) return;
+                        seen.add(k); x._callRepeat = true; rows.push(x); addedRepeat++;
+                    });
+                }
+                // (r85) ตัดรายที่เซลล์ติดตามแล้ว: มีบันทึกติดตามโดยเซลล์ (ไม่นับรายการแรก/ManyChat/ระบบ) ตั้งแต่วันเริ่มของช่วงที่กรอง
+                const since = f.startDate || f.followupStartDate || '';
+                let removedFollowed = 0;
+                if (since) {
+                    const isSys = by => { by = String(by || '').trim(); return !by || /manychat/i.test(by) && !/live chat/i.test(by) || /^ระบบ/.test(by); };
+                    const entryDay = e => {
+                        const d = String(e.date || '').slice(0, 10);
+                        if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+                        const t = e.loggedAt ? new Date(e.loggedAt) : null;
+                        return t && !isNaN(t) ? localDateISO(t) : '';
+                    };
+                    const before = rows.length;
+                    rows = rows.filter(x => !(Array.isArray(x.followUpLog) ? x.followUpLog : []).some(e => e && !e.initial && !isSys(e.by) && entryDay(e) >= since));
+                    removedFollowed = before - rows.length;
+                }
+                if (!rows.length) { alert(removedFollowed ? `ทุกรายในรายการนี้เซลล์ติดตามแล้ว (${removedFollowed.toLocaleString()} ราย) — ไม่มีรายชื่อที่ต้องโทร` : 'ไม่มีรายชื่อให้พิมพ์'); return; }
+                const fullCount = rows.length;
+                if (fullCount > CALL_LIST_MAX && !confirm(`รายชื่อที่ต้องโทรมี ${fullCount.toLocaleString()} ราย — พิมพ์ได้ครั้งละไม่เกิน ${CALL_LIST_MAX} ราย\n\nกด "ตกลง" เพื่อพิมพ์ ${CALL_LIST_MAX} รายแรก หรือ "ยกเลิก" แล้วกรองให้แคบลง`)) return;
                 rows = rows.slice(0, CALL_LIST_MAX);
-                if (!rows.length) { alert('ไม่มีรายชื่อให้พิมพ์'); return; }
-                callListRender_(rows, lastSearchSnapshot_.filters, total);
+                callListRender_(rows, f, fullCount, { addedRepeat, removedFollowed, since });
             } catch (err) {
                 alert('❌ เตรียมรายชื่อไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
             } finally {
@@ -6554,7 +6585,8 @@
             if (f.note) out.push('หมายเหตุ "' + f.note + '"');
             return out.join(' · ') || 'ทุกรายการ';
         }
-        function callListRender_(rows, filters, total) {
+        function callListRender_(rows, filters, total, stats) {
+            stats = stats || {};
             const printedAt = new Date().toLocaleString('th-TH', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
             const info = x => {
                 const prod = getRowProductParts(x);
@@ -6563,14 +6595,17 @@
                 return [leadSourceText_(x), prodTxt, area].filter(Boolean).join(' · ');
             };
             const body = rows.map((x, i) => {
-                const fb = !x.phone && x.facebook ? `<div class="pcl-sub">FB: ${escapeHtml(x.facebook)}</div>` : '';
+                const fb = (!x.phone && x.facebook ? `<div class="pcl-sub">FB: ${escapeHtml(x.facebook)}</div>` : '') +
+                    (x._callRepeat ? `<div class="pcl-sub" style="color:#b45309;font-weight:700;">🔁 ลูกค้าเดิม ส่งข้อมูลซ้ำ${x.date ? ' (เข้าระบบ ' + escapeHtml(x.date) + ')' : ''}</div>` : '');
                 const extra = info(x);
                 return `<tr><td class="pcl-no">${i + 1}</td>` +
                     `<td class="pcl-name">${escapeHtml(x.name || '-')}${fb}${extra ? `<div class="pcl-sub">${escapeHtml(extra)}</div>` : ''}</td>` +
                     `<td class="pcl-phone">${escapeHtml(x.phone || '-')}</td>` +
                     `<td class="pcl-chk">□ รับสาย<br>□ ไม่รับ<br>□ นัดแล้ว</td><td class="pcl-note"></td></tr>`;
             }).join('');
-            const more = total > rows.length ? ` (จากผลค้นหาทั้งหมด ${total.toLocaleString()} ราย)` : '';
+            const more = (total > rows.length ? ` (จากทั้งหมด ${total.toLocaleString()} ราย)` : '') +
+                (stats.addedRepeat ? ` · รวมลูกค้าเดิมที่ส่งข้อมูลซ้ำ/ติดตามล่าสุดในช่วงนี้` : '') +
+                (stats.removedFollowed ? ` · ไม่รวม ${stats.removedFollowed.toLocaleString()} รายที่เซลล์ติดตามแล้ว` : '');
             const html = `<div class="psr-section pcl">
                 <div class="psr-head"><div class="psr-title">📞 รายชื่อลูกค้าสำหรับติดตาม</div>
                 <div class="psr-sub">${escapeHtml(callListFilterText_(filters))} · รวม ${rows.length.toLocaleString()} ราย${escapeHtml(more)}</div>
@@ -7795,6 +7830,21 @@
            ดึงรายชื่อจาก action 'getSalesMetricDetail' metric 'added' (กติกาเดียวกับคอลัมน์ "ลูกค้าใหม่ (เพิ่มเอง)":
            ผู้บันทึก = created_by ตามวันที่สร้างจริง ไม่รวม ManyChat และ "นำเข้า Excel") — ไม่ต้องแก้ Code.gs
            ได้สูงสุด 500 รายต่อครั้ง (ถ้าเกินจะมีข้อความเตือนบนใบพิมพ์) */
+        // (r86) หมายเหตุในใบพิมพ์ = การติดตามล่าสุดที่เซลล์บันทึก (ไม่เกิน 3 ครั้ง) — ยังไม่มี → ใช้ข้อความ fallback (หมายเหตุลูกค้า)
+        function printFollowNotesHtml_(x, fallbackText) {
+            const isSys = by => { by = String(by || '').trim(); return !by || (/manychat/i.test(by) && !/live chat/i.test(by)) || /^ระบบ/.test(by); };
+            const logs = (Array.isArray(x.followUpLog) ? x.followUpLog : []).filter(e => e && !e.initial && !isSys(e.by)).slice().reverse();
+            const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+            if (!logs.length) return escapeHtml(cut(fallbackText, 160));
+            return logs.slice(0, 3).map(e => {
+                const d = String(e.date || '').slice(0, 10);
+                const dTxt = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
+                const tp = (typeof FOLLOW_TYPE_LABEL !== 'undefined' && FOLLOW_TYPE_LABEL[e.followupType]) || e.followupType || '';
+                const st = e.statusTo ? '🔄 ' + (e.statusFrom || '-') + '→' + e.statusTo : '';
+                const head = [dTxt, tp, st].filter(Boolean).join(' ');
+                return `<div style="margin-bottom:2px;"><b>${escapeHtml(head)}</b>${e.note ? ' ' + escapeHtml(cut(e.note, 140)) : ''}</div>`;
+            }).join('') + (logs.length > 3 ? `<div style="font-size:9px;color:#64748b;">+ อีก ${logs.length - 3} ครั้ง</div>` : '');
+        }
         let sdrPrintNewBusy = false;
         function sdrPrintNewCustomers() {
             if (sdrPrintNewBusy) return;
@@ -7870,7 +7920,7 @@
                         `<td class="psr-wrap">${escapeHtml(x.name || '-')}</td><td class="psr-l">${escapeHtml(x.phone || '-')}</td>` +
                         `<td class="psr-wrap" style="min-width:150px;">${escapeHtml(sdrPrintNewAddress_(x) || '-')}</td><td class="psr-l">${escapeHtml(x.type || '-')}</td>` +
                         `<td class="psr-wrap">${escapeHtml(grp)}</td><td class="psr-wrap">${escapeHtml(leadSourceText_(x) || '-')}</td>` +
-                        `<td class="psr-wrap">${escapeHtml(prodTxt)}</td><td class="psr-wrap" style="min-width:140px;">${escapeHtml(reorderDupNote_(x.metricNote || x.remark) || '')}</td></tr>`;
+                        `<td class="psr-wrap">${escapeHtml(prodTxt)}</td><td class="psr-wrap" style="min-width:140px;">${printFollowNotesHtml_(x, reorderDupNote_(x.metricNote || x.remark) || '')}</td></tr>`;
                 });
                 return html + '</tbody></table>';
             };
@@ -7938,7 +7988,7 @@
             let rows = (res.rows || []).slice();
             // (r83) หมายเหตุ = ข้อความที่เซลล์บันทึกตอนติดตาม (แทนหมายเหตุลีดอัตโนมัติ "[Lead จาก Facebook] ...")
             //       เซลล์ที่ติดตาม: ถ้ายังไม่เคยบันทึกติดตามแต่มีคนแก้ข้อมูล (เช่นพิมพ์ในช่องหมายเหตุ) → แสดงชื่อคนแก้
-            const isSys = by => !by || /manychat/i.test(by) || /^ระบบ/.test(by);
+            const isSys = by => !by || (/manychat/i.test(by) && !/live chat/i.test(by)) || /^ระบบ/.test(by); // (r86) "<เซลล์> (ManyChat Live Chat)" = เซลล์
             rows.forEach(x => {
                 const logs = (Array.isArray(x.followUpLog) ? x.followUpLog : []).filter(e => e && !e.initial && !isSys(String(e.by || '').trim()));
                 x._fuLogs = logs.slice().reverse(); // ล่าสุดก่อน
@@ -7956,7 +8006,7 @@
             const head = (title, sub) => `<div class="psr-head"><div class="psr-title">${escapeHtml(title)}</div>` +
                 `<div class="psr-sub">ช่วงวันที่ ${escapeHtml(rangeTxt)}${sub ? ' · ' + sub : ''}</div>` +
                 `<div class="psr-meta">พิมพ์โดย ${escapeHtml(currentUserDisplayLabel_() || '-')} · ${escapeHtml(printedAt)} · ข้อมูลอาจตามหลังการบันทึกจริงประมาณ 15 นาที</div></div>${warn}`;
-            const legend = '<div class="psr-legend">ลูกค้าออนไลน์ = ลูกค้าที่ระบบเพิ่มเข้า CRM ให้อัตโนมัติ นับตามวันที่สร้างจริง: ManyChat / Facebook (แชทเพจ/โฆษณา) และ LINE กลุ่มเซลล์ · ' +
+            const legend = '<div class="psr-legend">ลูกค้าออนไลน์ = ลูกค้าที่ระบบเพิ่มเข้า CRM ให้อัตโนมัติ นับตามวันที่สร้างจริง + 🔁 ลูกค้าเดิมที่ ManyChat ส่งเบอร์/ข้อมูลเข้ามาอีกครั้งในช่วงนี้ (นับตามเวลาที่รับ): ManyChat / Facebook (แชทเพจ/โฆษณา) และ LINE กลุ่มเซลล์ · ' +
                 'เซลล์ที่ติดตาม = คนที่บันทึกติดตามลูกค้ารายนั้นล่าสุด (ว่าง = ยังไม่มีใครติดตาม) · ติดตาม = จำนวนครั้งที่เซลล์บันทึกติดตามแล้ว · สถานะ = สถานะปัจจุบัน' +
                 (onlyPerson ? ' · ใบนี้แสดงเฉพาะรายที่ ' + escapeHtml(onlyPerson) + ' ติดตามล่าสุด' : '') + '</div>';
             if (!rows.length) { alert(onlyPerson ? 'ไม่มีลูกค้าออนไลน์ที่ ' + onlyPerson + ' ติดตามอยู่ในช่วงวันที่นี้' : 'ไม่มีลูกค้าออนไลน์ที่ระบบเพิ่มอัตโนมัติในช่วงวันที่นี้'); return; }
@@ -8002,7 +8052,7 @@
                     const prodTxt = [prod.category, prod.model].filter(v => v && v !== '-').join(' ') || '-';
                     const social = [x.facebook ? 'FB: ' + x.facebook : '', x.line ? 'LINE: ' + x.line : ''].filter(Boolean).join(' · ') || '-';
                     const fc = Number(x.metricFollowCount) || 0;
-                    return `<tr><td class="psr-l">${i + 1}</td><td class="psr-l">${escapeHtml(x.metricTime || '-')}</td><td class="psr-wrap">${escapeHtml(srcOf(x))}</td>` +
+                    return `<tr><td class="psr-l">${i + 1}</td><td class="psr-l">${escapeHtml(x.metricTime || '-')}</td><td class="psr-wrap">${escapeHtml(srcOf(x))}${x.metricRepeat ? `<div style="font-size:9px;color:#b45309;font-weight:700;">🔁 ลูกค้าเดิม ส่งข้อมูลซ้ำ${x.metricCreatedDate ? ' (เข้าระบบ ' + escapeHtml(sdrPrintDayLabel_(x.metricCreatedDate)) + ')' : ''}</div>` : ''}</td>` +
                         `<td class="psr-wrap">${escapeHtml(x.name || '-')}</td><td class="psr-l">${escapeHtml(x.phone || '-')}</td><td class="psr-wrap">${escapeHtml(cut(social, 60))}</td>` +
                         `<td class="psr-wrap" style="min-width:110px;">${escapeHtml(sdrPrintNewAddress_(x) || '-')}</td><td class="psr-wrap">${escapeHtml(prodTxt)}</td>` +
                         `<td class="psr-l">${escapeHtml(x.type || '-')}</td><td class="psr-wrap">${x.metricOwner ? escapeHtml(x.metricOwner) : (x._editedBy ? escapeHtml(x._editedBy) + '<br><span style="font-size:9px;color:#64748b;">(แก้ข้อมูล ยังไม่บันทึกติดตาม)</span>' : '— ยังไม่มี —')}</td>` +
@@ -8010,10 +8060,11 @@
                 }).join('') + '</tbody></table>';
 
             const sections = [];
-            const subAll = `รวม ${rows.length.toLocaleString()} ราย · ยังไม่ติดตาม ${rows.filter(x => !followed(x)).length.toLocaleString()} ราย`;
+            const repeatN = rows.filter(x => x.metricRepeat).length; // (r84)
+            const subAll = `รวม ${rows.length.toLocaleString()} ราย${repeatN ? ` (ลูกค้าใหม่ ${(rows.length - repeatN).toLocaleString()} · ลูกค้าเดิมส่งข้อมูลซ้ำ ${repeatN.toLocaleString()})` : ''} · ยังไม่ติดตาม ${rows.filter(x => !followed(x)).length.toLocaleString()} ราย`;
             if (single) {
                 sections.push(`<div class="psr-section">${head(titleBase, subAll)}<div class="psr-h2">📊 สรุปตามช่องทาง</div>${summary}` +
-                    `<div class="psr-h2">📋 รายชื่อ (เรียงตามเวลาที่เข้า)</div>${listTable(rows)}${legend}</div>`);
+                    `<div class="psr-h2">📋 รายชื่อ (เรียงตามเวลาที่เข้า)</div>${listTable(rows.slice().sort((a, b) => String(a.metricTime || '').localeCompare(String(b.metricTime || ''))))}${legend}</div>`);
             } else {
                 sections.push(`<div class="psr-section">${head(titleBase + ' — สรุป', subAll)}<div class="psr-h2">📅 จำนวนลูกค้าออนไลน์แยกรายวัน</div>${summary}${legend}</div>`);
                 activeDays.forEach(d => {
