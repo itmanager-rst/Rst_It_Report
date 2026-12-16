@@ -7936,7 +7936,18 @@
             const single = days.length === 1;
             const pageBreak = document.getElementById('sdr-print-pagebreak').checked;
             let rows = (res.rows || []).slice();
-            if (onlyPerson) rows = rows.filter(x => x.metricOwner === onlyPerson);
+            // (r83) หมายเหตุ = ข้อความที่เซลล์บันทึกตอนติดตาม (แทนหมายเหตุลีดอัตโนมัติ "[Lead จาก Facebook] ...")
+            //       เซลล์ที่ติดตาม: ถ้ายังไม่เคยบันทึกติดตามแต่มีคนแก้ข้อมูล (เช่นพิมพ์ในช่องหมายเหตุ) → แสดงชื่อคนแก้
+            const isSys = by => !by || /manychat/i.test(by) || /^ระบบ/.test(by);
+            rows.forEach(x => {
+                const logs = (Array.isArray(x.followUpLog) ? x.followUpLog : []).filter(e => e && !e.initial && !isSys(String(e.by || '').trim()));
+                x._fuLogs = logs.slice().reverse(); // ล่าสุดก่อน
+                if (!x.metricOwner && !logs.length) {
+                    const ub = String(x.updatedBy || x.updated_by || '').trim();
+                    if (ub && !isSys(ub)) x._editedBy = ub;
+                }
+            });
+            if (onlyPerson) rows = rows.filter(x => x.metricOwner === onlyPerson || x._editedBy === onlyPerson);
             const rangeTxt = single ? sdrPrintDayLabel_(days[0]) : `${sdrPrintDayLabel_(days[0])} ถึง ${sdrPrintDayLabel_(days[days.length - 1])}`;
             const rangeName = single ? 'ประจำวัน' : (SDR_PRINT_RANGE_NAMES[sdrPrintRange] || '');
             const printedAt = new Date().toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -7969,6 +7980,20 @@
                 '</tbody></table>';
 
             const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+            const autoNoteHtml_ = x => {
+                if (x._fuLogs && x._fuLogs.length) {
+                    // แสดงบันทึกติดตามล่าสุดไม่เกิน 3 ครั้ง: วันที่ · รูปแบบ · สถานะที่เปลี่ยน · ข้อความ
+                    return x._fuLogs.slice(0, 3).map(e => {
+                        const d = String(e.date || '').slice(0, 10);
+                        const dTxt = d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
+                        const tp = (typeof FOLLOW_TYPE_LABEL !== 'undefined' && FOLLOW_TYPE_LABEL[e.followupType]) || e.followupType || '';
+                        const st = e.statusTo ? '🔄 ' + (e.statusFrom || '-') + '→' + e.statusTo : '';
+                        const head = [dTxt, tp, st].filter(Boolean).join(' ');
+                        return `<div style="margin-bottom:2px;"><b>${escapeHtml(head)}</b>${e.note ? ' ' + escapeHtml(cut(e.note, 140)) : ''}</div>`;
+                    }).join('') + (x._fuLogs.length > 3 ? `<div style="font-size:9px;color:#64748b;">+ อีก ${x._fuLogs.length - 3} ครั้ง</div>` : '');
+                }
+                return escapeHtml(cut(reorderDupNote_(x.metricNote || x.remark), 110));
+            };
             const listTable = list => '<table class="psr-table pnc-table"><thead><tr><th class="psr-l" style="width:22px;">#</th><th class="psr-l" style="width:38px;">เวลา</th><th class="psr-l" style="width:70px;">ช่องทาง</th>' +
                 '<th class="psr-l">ชื่อ - นามสกุล</th><th class="psr-l" style="width:72px;">เบอร์โทร</th><th class="psr-l">Facebook / LINE</th><th class="psr-l">ที่อยู่</th><th class="psr-l">สินค้าที่สนใจ</th>' +
                 '<th class="psr-l" style="width:55px;">สถานะ</th><th class="psr-l" style="width:75px;">เซลล์ที่ติดตาม</th><th style="width:44px;">ติดตาม</th><th class="psr-l" style="width:19%;">หมายเหตุ</th><th class="psr-l" style="width:14%;">ผลติดตาม (เขียน)</th></tr></thead><tbody>' +
@@ -7980,8 +8005,8 @@
                     return `<tr><td class="psr-l">${i + 1}</td><td class="psr-l">${escapeHtml(x.metricTime || '-')}</td><td class="psr-wrap">${escapeHtml(srcOf(x))}</td>` +
                         `<td class="psr-wrap">${escapeHtml(x.name || '-')}</td><td class="psr-l">${escapeHtml(x.phone || '-')}</td><td class="psr-wrap">${escapeHtml(cut(social, 60))}</td>` +
                         `<td class="psr-wrap" style="min-width:110px;">${escapeHtml(sdrPrintNewAddress_(x) || '-')}</td><td class="psr-wrap">${escapeHtml(prodTxt)}</td>` +
-                        `<td class="psr-l">${escapeHtml(x.type || '-')}</td><td class="psr-wrap">${escapeHtml(x.metricOwner || '— ยังไม่มี —')}</td>` +
-                        `<td>${fc ? fc : '<span class="psr-zero">0</span>'}</td><td class="psr-wrap" style="min-width:120px;">${escapeHtml(cut(reorderDupNote_(x.metricNote || x.remark), 110))}</td><td></td></tr>`;
+                        `<td class="psr-l">${escapeHtml(x.type || '-')}</td><td class="psr-wrap">${x.metricOwner ? escapeHtml(x.metricOwner) : (x._editedBy ? escapeHtml(x._editedBy) + '<br><span style="font-size:9px;color:#64748b;">(แก้ข้อมูล ยังไม่บันทึกติดตาม)</span>' : '— ยังไม่มี —')}</td>` +
+                        `<td>${fc ? fc : '<span class="psr-zero">0</span>'}</td><td class="psr-wrap" style="min-width:120px;">${autoNoteHtml_(x)}</td><td></td></tr>`;
                 }).join('') + '</tbody></table>';
 
             const sections = [];
