@@ -3,7 +3,7 @@
  * Backend : Google Apps Script (Web App) + Google Sheets + Google Drive
  * Dev: tana.pittayatanadol
  *
- * CODE_VERSION: r06-2026-11-20-two-level-approval-billing
+ * CODE_VERSION: r07b-2026-11-21-work-photo-cancel-tankfix
  *
  * ─────────────────────────────────────────────────────────────
  * ① จุดที่ต้องตั้งค่า
@@ -16,7 +16,7 @@
  *
  * ② ผู้ใช้เริ่มต้น (สร้างโดยฟังก์ชัน setup) : admin / admin1234  → เข้าระบบแล้วเปลี่ยนรหัสผ่านทันที
  */
-const CODE_VERSION    = 'r06-2026-11-20-two-level-approval-billing';
+const CODE_VERSION    = 'r07b-2026-11-21-work-photo-cancel-tankfix';
 const DRIVE_FOLDER_ID = '1KOthLdot3HMDwBxash_G3nMOKpaPd6P0'; // โฟลเดอร์ Fuel_Request_Attachments
 const SPREADSHEET_ID  = '13R0CkQ8LItQ4UpiMVEyoZ_nifBc1NSxkPgJ0cp5EWmM'; // ชีต RST-FUEL Database
 const APP_URL         = '';
@@ -37,6 +37,7 @@ const S_L2   = 'รออนุมัติขั้นสุดท้าย';
 const S_OK   = 'อนุมัติแล้ว รอเติม';
 const S_DONE = 'เติมแล้ว';
 const S_NO   = 'ไม่อนุมัติ';
+const S_CANCEL = 'ยกเลิก';
 const LEGACY_STATUS = { 'รออนุมัติ': S_L1, 'อนุมัติ': S_OK };   // ข้อมูลจากเวอร์ชันก่อน
 
 const FUEL_TYPES  = ['ดีเซล', 'แก๊สโซฮอล์'];               // แก้/เพิ่มได้ในชีต Config คอลัมน์หัว "FuelTypes"
@@ -48,7 +49,9 @@ const ROLE_LABEL = { admin: 'ผู้ดูแลระบบ', reviewer: 'ผ�
 const REVIEW_ROLES  = ['admin', 'reviewer'];   // อนุมัติขั้นที่ 1 (ระบุลิตร + ระดับน้ำมัน)
 const APPROVE_ROLES = ['admin', 'approver'];   // อนุมัติขั้นสุดท้าย (เซ็นอนุมัติ)
 const FILL_ROLES    = ['admin', 'branch'];     // บันทึกผลการเติม
-const MEMBER_ROLES  = ['admin'];               // เพิ่ม/ลบ/แก้ไขสมาชิก
+const MEMBER_ROLES  = ['admin'];               // แก้ไข/ลบสมาชิก
+const MEMBER_ADD_ROLES = ['admin', 'reviewer', 'approver'];   // ดู/เพิ่มสมาชิก (ไม่ใช่ admin: เพิ่มได้เฉพาะสาขาที่ตัวเองดูแล)
+const WORK_ROLES    = ['admin', 'reviewer'];   // ถ่ายรูปส่งงานในเมนู ใบอนุมัติ (ส่งงาน)
 
 /** หัวตารางคำขอ (ลำดับต้องตรงกับ buildRow_ และ rowToObj_) */
 const HEADERS = [
@@ -89,7 +92,10 @@ const HEADERS = [
   'FilledAmount',         // AO ยอดเงิน (บาท)
   'PricePerLiter',        // AP ราคาต่อลิตร (คำนวณ)
   'FilledBy',             // AQ username ผู้บันทึกผลการเติม
-  'FilledAt'              // AR เวลาบันทึกผลการเติม
+  'FilledAt',             // AR เวลาบันทึกผลการเติม
+  'CancelledBy',          // AS ผู้ยกเลิกคำขอ
+  'CancelledAt',          // AT เวลายกเลิก
+  'CancelReason'          // AU เหตุผลที่ยกเลิก
 ];
 const COL = {}; HEADERS.forEach((h, i) => COL[h] = i + 1);
 
@@ -114,7 +120,7 @@ function doGet(e) {
     try { page = HtmlService.createHtmlOutputFromFile('Index'); }
     catch (_) { page = HtmlService.createHtmlOutputFromFile('index'); }
     return page.setTitle('RST-FUEL | ระบบบันทึกขอเติมน้ำมันสาขา')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')   // viewport-fit=cover: เมนูล่างหลบขอบ iPhone
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
   if (action === 'checkStatus') return json_({ ok: true, data: { codeVersion: CODE_VERSION, time: new Date().toISOString() } });
@@ -156,8 +162,12 @@ function route_(body) {
     case 'review':         requireRole_(user, REVIEW_ROLES); return handleReview_(user, body);
     case 'decide':         requireRole_(user, APPROVE_ROLES); return handleDecide_(user, body);
     case 'fill':           requireRole_(user, FILL_ROLES); return handleFill_(user, body);
-    case 'listUsers':      requireRole_(user, MEMBER_ROLES); return listUsers_();
-    case 'saveUser':       requireRole_(user, MEMBER_ROLES); return saveUser_(user, body.user || {});
+    case 'cancel':         return handleCancel_(user, body);
+    case 'workPhotos':     return listWorkPhotos_(user);
+    case 'workPhoto':      requireRole_(user, WORK_ROLES); return addWorkPhoto_(user, body);
+    case 'workPhotoDelete':requireRole_(user, WORK_ROLES); return deleteWorkPhoto_(user, body);
+    case 'listUsers':      requireRole_(user, MEMBER_ADD_ROLES); return listUsers_(user);
+    case 'saveUser':       requireRole_(user, MEMBER_ADD_ROLES); return saveUser_(user, body.user || {});
     case 'deleteUser':     requireRole_(user, MEMBER_ROLES); return deleteUser_(user, body.username);
     default: throw new Error('Unknown action: ' + action);
   }
@@ -279,8 +289,11 @@ function findUser_(username) {
   return allUsers_().find(x => x.user.username === username) || null;
 }
 
-function listUsers_() {
-  return allUsers_().map(x => {
+/** admin เห็นทุกคน · ผู้อนุมัติที่ดูแลบางสาขา เห็นเฉพาะตัวเอง + สมาชิกที่อยู่ในสาขาที่ตัวเองดูแล */
+function listUsers_(viewer) {
+  const scope = viewer ? userBranches_(viewer) : null;
+  return allUsers_().filter(x => !scope || x.user.username === viewer.username ||
+      x.user.branches.some(b => scope.indexOf(b) >= 0)).map(x => {
     const u = x.user;
     return { username: u.username, fullName: u.fullName, role: u.role, branches: u.branches, email: u.email,
              active: u.active, mustChangePassword: u.mustChangePassword, createdAt: u.createdAt, lastLogin: u.lastLogin };
@@ -304,6 +317,18 @@ function saveUser_(admin, u) {
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
     const active = u.active !== false;
 
+    // ผู้อนุมัติ (ไม่ใช่ admin): เพิ่มสมาชิกใหม่ได้อย่างเดียว ห้ามตั้ง admin และเลือกได้เฉพาะสาขาที่ตัวเองดูแล
+    if (admin.role !== 'admin') {
+      if (!u.isNew) throw new Error('แก้ไขสมาชิกได้เฉพาะผู้ดูแลระบบ');
+      if (role === 'admin') throw new Error('คุณไม่มีสิทธิ์เพิ่มผู้ดูแลระบบ');
+      const scope = userBranches_(admin);
+      if (scope) {
+        if (!branches.length) throw new Error('กรุณาเลือกสาขาที่คุณดูแลอย่างน้อย 1 สาขา');
+        const bad = branches.filter(b => scope.indexOf(b) < 0);
+        if (bad.length) throw new Error('คุณไม่มีสิทธิ์ในสาขา ' + bad.join(', '));
+      }
+    }
+
     const sh = usersSheet_();
     const found = findUser_(username);
     const now = new Date();
@@ -325,7 +350,7 @@ function saveUser_(admin, u) {
         sh.getRange(found.row, UCOL.PasswordHash, 1, 3).setValues([[hash_(String(u.password), salt), salt, true]]);
       }
     }
-    return listUsers_();
+    return listUsers_(admin);
   } finally { lock.releaseLock(); }
 }
 
@@ -338,7 +363,7 @@ function deleteUser_(admin, username) {
     if (!found) throw new Error('ไม่พบผู้ใช้ ' + username);
     if (found.user.role === 'admin') ensureAnotherAdmin_(username);
     usersSheet_().deleteRow(found.row);
-    return listUsers_();
+    return listUsers_(admin);
   } finally { lock.releaseLock(); }
 }
 
@@ -380,6 +405,11 @@ function setup() {
   }
   DriveApp.getFolderById(DRIVE_FOLDER_ID).getName();   // ขอสิทธิ์ Drive
   if (NOTIFY_EMAIL) MailApp.getRemainingDailyQuota();   // ขอสิทธิ์ส่งอีเมล
+  workSheet_();
+  fixTankLevels_();
+  const dataHead = getDataSheet_().getRange(1, 1, 1, HEADERS.length).getDisplayValues()[0];
+  const wrong = HEADERS.map((h, i) => dataHead[i] === h ? '' : colLetter_(i + 1) + ' ควรเป็น "' + h + '" แต่พบ "' + dataHead[i] + '"').filter(Boolean);
+  if (wrong.length) Logger.log('⚠️ หัวตาราง FuelRequests ไม่ตรงกับโค้ด กรุณาตรวจสอบ:\n' + wrong.join('\n'));
   Logger.log('Setup เรียบร้อย (' + CODE_VERSION + '): ' + ss.getUrl());
 }
 
@@ -450,6 +480,7 @@ function handleReview_(user, body) {
   try {
     const sh = getDataSheet_();
     const x = loadRequest_(sh, user, refId, S_L1); rec = x.rec;
+    sh.getRange(x.rowNo, COL.TankLevel).setNumberFormat('@');   // กัน Sheets แปลง "1/4" เป็นวันที่
     const sigUrl = sig ? saveFile_(sig, refId + '_sig_reviewer', rec.requestDate) : '';
     const name = user.fullName || user.username, now = new Date();
     setCols_(sh, x.rowNo, {
@@ -488,6 +519,7 @@ function handleDecide_(user, body) {
   } finally { lock.releaseLock(); }
 
   notify_(requesterEmails_(rec), rec, approve ? 'อนุมัติแล้ว — สาขาเข้าเติมน้ำมันได้ไม่เกิน ' + rec.approvedLiters + ' ลิตร' : 'คำขอไม่ได้รับอนุมัติ: ' + note, 'เปิดใบอนุมัติ', '#track');
+  if (approve) notify_(usersFor_(['reviewer'], rec.branch), rec, 'ผู้อนุมัติสูงสุดเซ็นแล้ว — กรุณาถ่ายรูปส่งงาน', 'เปิดเมนูส่งงาน', '#approved');
   return rec;
 }
 
@@ -515,6 +547,35 @@ function handleFill_(user, body) {
     SpreadsheetApp.flush();
     Object.assign(rec, { status: S_DONE, filledDate: date, filledLiters: liters, filledAmount: amount, pricePerLiter: ppl, receiptPhotoUrl: receiptUrl, filledBy: user.username });
   } finally { lock.releaseLock(); }
+  return rec;
+}
+
+/** ยกเลิกคำขอ: ผู้ส่ง/ผู้ใช้สาขา เฉพาะตอนรออนุมัติขั้นที่ 1 · admin ยกเลิกได้จนก่อนเติม */
+function handleCancel_(user, body) {
+  const refId = str_(body.refId, 40);
+  const reason = str_(body.reason, 500);
+  if (!reason) throw new Error('กรุณาระบุเหตุผลที่ยกเลิก');
+
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  let rec, prevStatus;
+  try {
+    const sh = getDataSheet_();
+    const rowNo = findRowByRef_(sh, refId);
+    if (!rowNo) throw new Error('ไม่พบรายการ ' + refId);
+    rec = rowToObj_(sh.getRange(rowNo, 1, 1, HEADERS.length).getValues()[0]);
+    prevStatus = rec.status;
+    if (!canBranch_(user, rec.branch)) throw new Error('คุณไม่มีสิทธิ์ในสาขา ' + rec.branch);
+    const ok = user.role === 'admin'
+      ? [S_L1, S_L2, S_OK].indexOf(rec.status) >= 0
+      : rec.status === S_L1 && (rec.createdBy === user.username || user.role === 'branch');
+    if (!ok) throw new Error('ยกเลิกรายการนี้ไม่ได้ (สถานะ "' + rec.status + '")');
+    const name = user.fullName || user.username, now = new Date();
+    setCols_(sh, rowNo, { Status: S_CANCEL, CancelledBy: name, CancelledAt: now, CancelReason: reason });
+    SpreadsheetApp.flush();
+    Object.assign(rec, { status: S_CANCEL, cancelledBy: name, cancelledAt: fmtTs_(now), cancelReason: reason });
+  } finally { lock.releaseLock(); }
+
+  if (prevStatus !== S_L1) notify_(requesterEmails_(rec), rec, 'คำขอถูกยกเลิก (ใบอนุมัติเดิมใช้ไม่ได้): ' + reason, 'ดูรายละเอียด', '#track');
   return rec;
 }
 
@@ -744,7 +805,7 @@ function rowToObj_(r) {
     reviewerName: String(r[32] || ''),
     reviewedAt: fmtTs_(r[33]),
     approvedLiters: Number(r[34]) || 0,
-    tankLevel: String(r[35] || ''),
+    tankLevel: tankText_(r[35]),
     hasReviewerSignature: !!r[36],
     reviewNote: String(r[37] || ''),
     filledDate: fmtDate(r[38]),
@@ -752,7 +813,10 @@ function rowToObj_(r) {
     filledAmount: Number(r[40]) || 0,
     pricePerLiter: Number(r[41]) || 0,
     filledBy: String(r[42] || ''),
-    filledAt: fmtTs_(r[43])
+    filledAt: fmtTs_(r[43]),
+    cancelledBy: String(r[44] || ''),
+    cancelledAt: fmtTs_(r[45]),
+    cancelReason: String(r[46] || '')
   };
 }
 
@@ -766,6 +830,7 @@ function buildStats_(records) {
   const byBranch = {}, byVehicle = {}, byMonth = {};
   let totalKm = 0, gallon = 0, pending = 0, liters = 0, amount = 0;
   records.forEach(x => {
+    if (x.status === S_CANCEL) return;   // คำขอที่ยกเลิกไม่นับในสถิติ
     if (x.status === S_L1 || x.status === S_L2) pending++;
     liters += x.filledLiters; amount += x.filledAmount;
     totalKm += x.totalDistanceKm;
@@ -787,4 +852,109 @@ function buildStats_(records) {
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function colLetter_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+
+/* ═════════════════════ รูปส่งงาน (ผู้ดูแลอนุมัติ 1) ═════════════════════
+ * ผู้ดูแล (อนุมัติ 1) ถ่ายรูปแนบกับใบอนุมัติที่ผู้อนุมัติสูงสุดเซ็นแล้ว (เมนู "ใบอนุมัติ (ส่งงาน)")
+ * เก็บในชีตแยก "WorkPhotos" (สร้างอัตโนมัติ) · รูปอยู่ในโฟลเดอร์รายเดือน ชื่อ <RefID>_work_<เวลา>.jpg */
+const SHEET_WORK      = 'WorkPhotos';
+const WORK_HEADERS    = ['Timestamp', 'RefID', 'Branch', 'PhotoURL', 'UploadedBy', 'UploaderName'];
+const WORK_MAX_PHOTOS = 5;   // ต้องตรงกับ CONFIG.WORK_PHOTO_MAX ใน index.html
+
+function workSheet_() {
+  const ss = getSS_();
+  let sh = ss.getSheetByName(SHEET_WORK);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_WORK);
+    sh.getRange(1, 1, 1, WORK_HEADERS.length).setValues([WORK_HEADERS])
+      .setFontWeight('bold').setBackground('#171717').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.getRange('B:B').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function workRows_() {
+  const sh = workSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, WORK_HEADERS.length).getValues().map((r, i) => ({
+    row: i + 2, refId: String(r[1]), branch: String(r[2]), url: String(r[3]),
+    by: String(r[4]), name: String(r[5]), at: fmtTs_(r[0])
+  })).filter(x => x.refId && x.url);
+}
+
+function workPublic_(x) { return { url: x.url, by: x.by, name: x.name, at: x.at }; }
+
+/** { refId: [{url, by, name, at}] } เฉพาะสาขาที่ผู้ใช้มีสิทธิ์ */
+function listWorkPhotos_(user) {
+  const out = {};
+  workRows_().forEach(x => {
+    if (!canBranch_(user, x.branch)) return;
+    (out[x.refId] = out[x.refId] || []).push(workPublic_(x));
+  });
+  return out;
+}
+
+function addWorkPhoto_(user, body) {
+  const refId = str_(body.refId, 40);
+  const photo = body.photo;
+  if (!photo || !photo.data) throw new Error('กรุณาถ่ายรูปส่งงาน');
+  if (!/^image\//.test(String(photo.mimeType || ''))) throw new Error('รองรับเฉพาะไฟล์รูปภาพ');
+
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = getDataSheet_();
+    const rowNo = findRowByRef_(sh, refId);
+    if (!rowNo) throw new Error('ไม่พบรายการ ' + refId);
+    const rec = rowToObj_(sh.getRange(rowNo, 1, 1, HEADERS.length).getValues()[0]);
+    if (!canBranch_(user, rec.branch)) throw new Error('คุณไม่มีสิทธิ์ในสาขา ' + rec.branch);
+    if ([S_OK, S_DONE].indexOf(rec.status) < 0) throw new Error('ส่งรูปได้เฉพาะรายการที่ผู้อนุมัติสูงสุดอนุมัติแล้ว (สถานะปัจจุบัน: ' + rec.status + ')');
+    if (workRows_().filter(x => x.refId === refId).length >= WORK_MAX_PHOTOS) throw new Error('ส่งรูปได้สูงสุด ' + WORK_MAX_PHOTOS + ' รูปต่อใบ');
+
+    const stamp = Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmmss');
+    const url = saveFile_(photo, refId + '_work_' + stamp, rec.requestDate);
+    workSheet_().appendRow([new Date(), refId, rec.branch, url, user.username, user.fullName || user.username]);
+    SpreadsheetApp.flush();
+    return { refId: refId, photos: workRows_().filter(x => x.refId === refId).map(workPublic_) };
+  } finally { lock.releaseLock(); }
+}
+
+/** ลบรูป (ผู้ถ่ายเอง หรือ admin) — ไฟล์ใน Drive ย้ายไปถังขยะ */
+function deleteWorkPhoto_(user, body) {
+  const refId = str_(body.refId, 40), url = String(body.url || '');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const x = workRows_().find(w => w.refId === refId && w.url === url);
+    if (!x) throw new Error('ไม่พบรูป');
+    if (!canBranch_(user, x.branch)) throw new Error('คุณไม่มีสิทธิ์ในสาขา ' + x.branch);
+    if (user.role !== 'admin' && x.by !== user.username) throw new Error('ลบได้เฉพาะรูปที่ตัวเองถ่าย');
+    workSheet_().deleteRow(x.row);
+    const id = (url.match(/[-\w]{25,}/) || [])[0];
+    if (id) { try { DriveApp.getFileById(id).setTrashed(true); } catch (_) {} }
+    SpreadsheetApp.flush();
+    return { refId: refId, photos: workRows_().filter(w => w.refId === refId).map(workPublic_) };
+  } finally { lock.releaseLock(); }
+}
+
+/** ระดับน้ำมัน: ถ้า Sheets แปลง "1/4" "1/2" "3/4" เป็นวันที่ไปแล้ว แปลงกลับเป็นข้อความ */
+function tankText_(v) {
+  if (!(v instanceof Date)) return String(v || '');
+  const a = Utilities.formatDate(v, TZ, 'd/M'), b = Utilities.formatDate(v, TZ, 'M/d');
+  return TANK_LEVELS.indexOf(a) >= 0 ? a : TANK_LEVELS.indexOf(b) >= 0 ? b : a;
+}
+
+/** ซ่อมข้อมูลเดิมในคอลัมน์ TankLevel ให้เป็นข้อความ และตั้งทั้งคอลัมน์เป็น Plain text (รันผ่าน setup) */
+function fixTankLevels_() {
+  const sh = getDataSheet_();
+  const last = sh.getLastRow();
+  sh.getRange(1, COL.TankLevel, sh.getMaxRows(), 1).setNumberFormat('@');
+  if (last < 2) return;
+  const rng = sh.getRange(2, COL.TankLevel, last - 1, 1);
+  const vals = rng.getValues();
+  let n = 0;
+  const out = vals.map(r => { if (r[0] instanceof Date) { n++; return [tankText_(r[0])]; } return [r[0]]; });
+  if (n) { rng.setValues(out); Logger.log('ซ่อมระดับน้ำมันในถังที่ถูกแปลงเป็นวันที่ ' + n + ' แถว'); }
 }
