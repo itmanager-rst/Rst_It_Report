@@ -9,7 +9,7 @@
     :root {
       --bg: #e2e8f0;
       --panel: #f1f5f9;
-      --panel-dark: #ffffff;
+      --panel-dark: #ffffff; 
       --text: #1e293b;
       --muted: #64748b;
       --primary: #ea580c;
@@ -228,6 +228,84 @@
           </div>
 
           <!--
+            ===================== จัดการสมาชิก (เฉพาะ Admin) =====================
+            ดูรายชื่อ / ค้นหา / แก้ไข / ระงับ / ลบ พนักงานในชีท Employees
+            Backend: listEmployees / updateEmployee / deleteEmployee ใน Service_Employee.gs
+            ============================================================================
+          -->
+          <div id="memberManageBox" style="background: #ffffff; padding: 14px; border-radius: 12px; border: 1px dashed var(--border); margin-bottom:14px;">
+             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span style="font-size:12px; font-weight:600; color:#7c3aed;">👥 จัดการสมาชิก (พนักงาน)</span>
+                <button type="button" id="reloadMembersBtn" class="secondary" style="padding:6px 10px; font-size:11px; width:auto;">🔄 โหลดรายชื่อ</button>
+             </div>
+             <div class="row" style="margin-top:10px;">
+                <input id="memberSearch" placeholder="🔍 ค้นหารหัส / ชื่อ / แผนก" style="padding:8px 10px; font-size:12px; background:#f8fafc;" />
+                <select id="memberBranchFilter" style="padding:8px 10px; font-size:12px; background:#f8fafc;"></select>
+             </div>
+             <div id="memberSummary" class="small" style="margin-top:8px;"></div>
+
+             <!-- ฟอร์มแก้ไขสมาชิก: ซ่อนไว้ จะแสดงเมื่อกด "แก้ไข" ในตาราง -->
+             <div id="memberEditBox" style="display:none; margin-top:10px; padding:12px; border-radius:10px; border:1px solid #c4b5fd; background:#f5f3ff;">
+                <span class="small" style="color:#6d28d9; font-weight:600;">✏️ แก้ไขพนักงานรหัสเดิม: <b id="memberEditOriginal">-</b></span>
+                <div class="row" style="margin-top:8px;">
+                   <div>
+                      <label for="memberEditId" style="margin-top:0; font-size:12px;">รหัสพนักงาน *</label>
+                      <input id="memberEditId" autocomplete="off" style="padding:8px 10px; font-size:12px;" />
+                   </div>
+                   <div>
+                      <label for="memberEditName" style="margin-top:0; font-size:12px;">ชื่อ-นามสกุล *</label>
+                      <input id="memberEditName" autocomplete="off" style="padding:8px 10px; font-size:12px;" />
+                   </div>
+                </div>
+                <div class="row" style="margin-top:8px;">
+                   <div>
+                      <label for="memberEditDept" style="margin-top:0; font-size:12px;">แผนก / ตำแหน่ง</label>
+                      <input id="memberEditDept" style="padding:8px 10px; font-size:12px;" />
+                   </div>
+                   <div>
+                      <label for="memberEditBranch" style="margin-top:0; font-size:12px;">สาขาที่สังกัด *</label>
+                      <select id="memberEditBranch" style="padding:8px 10px; font-size:12px;"></select>
+                   </div>
+                </div>
+                <div class="row" style="margin-top:8px;">
+                   <div>
+                      <label for="memberEditStatus" style="margin-top:0; font-size:12px;">สถานะ</label>
+                      <select id="memberEditStatus" style="padding:8px 10px; font-size:12px;">
+                         <option value="true">✅ ใช้งาน</option>
+                         <option value="false">⛔ ระงับ (ล็อกอินไม่ได้ ประวัติยังอยู่)</option>
+                      </select>
+                   </div>
+                   <div>
+                      <label for="memberEditPin" style="margin-top:0; font-size:12px;">PIN ใหม่</label>
+                      <input id="memberEditPin" type="password" autocomplete="new-password" placeholder="เว้นว่าง = ใช้ PIN เดิม" style="padding:8px 10px; font-size:12px;" />
+                   </div>
+                </div>
+                <div class="small" style="font-size:11px; margin-top:6px;">⚠️ ถ้าเปลี่ยนรหัสพนักงาน ประวัติการลงเวลาเก่าจะยังเป็นรหัสเดิม และต้องตรงกับรหัสในเครื่องสแกน ZK</div>
+                <div class="actions" style="margin-top:8px;">
+                   <button type="button" id="memberSaveBtn" class="warning" style="padding:8px 12px; font-size:12px; width:auto;">💾 บันทึกการแก้ไข</button>
+                   <button type="button" id="memberCancelBtn" class="secondary" style="padding:8px 12px; font-size:12px; width:auto;">ยกเลิก</button>
+                </div>
+             </div>
+
+             <div style="overflow:auto; max-height:360px; margin-top:8px;">
+                <table style="margin-top:0; font-size:12px;">
+                   <thead>
+                      <tr>
+                         <th style="position:sticky; top:0; background:#f8fafc;">รหัส / ชื่อ</th>
+                         <th style="position:sticky; top:0; background:#f8fafc;">สาขา</th>
+                         <th style="position:sticky; top:0; background:#f8fafc;">สถานะ</th>
+                         <th style="position:sticky; top:0; background:#f8fafc; width:110px;"></th>
+                      </tr>
+                   </thead>
+                   <tbody id="memberBody">
+                      <tr><td colspan="4" style="text-align:center; color:var(--muted);">กด "โหลดรายชื่อ"</td></tr>
+                   </tbody>
+                </table>
+             </div>
+             <div id="memberStatus" class="small" style="margin-top:8px;"></div>
+          </div>
+
+          <!--
             ===================== จัดการรายชื่อสาขา (เฉพาะ Admin) =====================
             รายชื่อสาขาเก็บอยู่ในชีท "Branches" คอลัมน์ A
             - เพิ่มสาขา  -> addBranch()    ใน Service_Branch.gs (บังคับกรอกชื่อ + พิกัด + รัศมี ให้ครบ)
@@ -277,6 +355,11 @@
                    <option value="CHECK_OUT">CHECK_OUT (ออกงาน)</option>
                 </select>
                 <input id="editNote" placeholder="หมายเหตุเพิ่มเติม" style="padding:8px 12px; font-size:12px;" />
+             </div>
+             <div class="row" style="margin-top:8px;">
+                <!-- แก้สาขาของแถวนี้ (ใช้เติมสาขาให้ประวัติเก่าที่สาขาว่าง) เลือก "ไม่เปลี่ยน" = คงค่าเดิม -->
+                <select id="editBranch" style="padding:8px 12px; font-size:12px;"></select>
+                <div class="small" style="align-self:center;">สาขาของรายการนี้</div>
              </div>
              <div class="actions" style="margin-top:10px;">
                 <button type="button" id="saveEditBtn" class="warning" style="padding:8px 12px; font-size:12px; width:auto;">บันทึกการแก้ไข</button>
@@ -454,6 +537,9 @@
     // รายชื่อสาขาที่ใช้ใน dropdown ทุกตัว
     // ค่าเริ่มต้นนี้ใช้แค่ "ชั่วคราว" ระหว่างรอโหลดจากชีท Branches (ฟังก์ชัน loadBranchList)
     // รายชื่อจริงมาจากชีท Branches เสมอ -> เพิ่ม/ลบสาขาได้จากแผงแอดมิน ไม่ต้องแก้โค้ดตรงนี้
+    // ค่าพิเศษของตัวกรองสาขาในหน้ารายงาน = แถวที่คอลัมน์สาขาว่าง (ข้อมูลก่อนตั้งสาขาให้พนักงาน)
+    const NO_BRANCH_FILTER = '__NO_BRANCH__';
+
     let BRANCH_LIST = ['กุฉินารายณ์', 'ขุขันธ์', 'เบญจลักษณ์', 'ศรีเมืองใหม่', 'เดชอุดม', 'ตระการ', 'อำนาจเจริญ'];
 
     // ประเภทการลงเวลาทั้งหมด (รวมระบบพักเที่ยง) + สี/ป้ายชื่อสำหรับแสดงผล
@@ -525,7 +611,7 @@
     // เติมรายชื่อสาขาลง dropdown ทั้ง 4 ตัว (เพิ่มพนักงาน / ลบสาขา / ตั้งค่า Geo-Fence / ตัวกรองประวัติ)
     // โดยพยายามคงค่าที่ผู้ใช้เลือกไว้เดิม ถ้าสาขานั้นยังมีอยู่
     function initBranchDropdowns() {
-      const ids = ['newEmpBranch', 'deleteBranchSelect', 'geoBranchSelect', 'searchBranchFilter'];
+      const ids = ['newEmpBranch', 'deleteBranchSelect', 'geoBranchSelect', 'searchBranchFilter', 'memberBranchFilter', 'memberEditBranch'];
       const previous = {};
       ids.forEach(id => { previous[id] = document.getElementById(id).value; });
 
@@ -535,6 +621,18 @@
       populateBranchSelect(document.getElementById('geoBranchSelect'), branchOptions);
       populateBranchSelect(document.getElementById('searchBranchFilter'), [
         { value: '', label: 'ทุกสาขา' },
+        ...branchOptions,
+        { value: 'สำนักงานใหญ่', label: 'สำนักงานใหญ่ (Admin)' },
+        { value: NO_BRANCH_FILTER, label: '⚠️ ไม่ระบุสาขา (ข้อมูลเก่า)' }
+      ]);
+      populateBranchSelect(document.getElementById('memberEditBranch'), branchOptions);
+      populateBranchSelect(document.getElementById('memberBranchFilter'), [
+        { value: '', label: 'ทุกสาขา' },
+        ...branchOptions,
+        { value: NO_BRANCH_FILTER, label: '⚠️ ยังไม่มีสาขา / สาขาไม่ถูกต้อง' }
+      ]);
+      populateBranchSelect(document.getElementById('editBranch'), [
+        { value: '', label: '— ไม่เปลี่ยนสาขา —' },
         ...branchOptions,
         { value: 'สำนักงานใหญ่', label: 'สำนักงานใหญ่ (Admin)' }
       ]);
@@ -601,7 +699,7 @@
       try {
         const todayStr = getLocalDateStr();
         // จำกัดเฉพาะสาขาของพนักงานเอง + ไม่ขอรูปถ่าย เพื่อลดขนาดข้อมูลที่ต้องดึง
-        const result = await callWebApi('getRecentAttendance', { startDate: todayStr, endDate: todayStr, branch: currentEmployee.branch || '', limit: 1000 });
+        const result = await callWebApi('getRecentAttendance', { startDate: todayStr, endDate: todayStr, branch: '', limit: 1000 }); // ไม่ส่งสาขา กันชื่อสาขาในชีทไม่ตรงแล้วหาประวัติวันนี้ไม่เจอ
         const rows = (result.rows || []).filter(r => String(r.employeeId) === String(currentEmployee.employeeId));
         const lastMode = rows.length > 0 ? rows[0].mode : null; // rows[0] คือรายการล่าสุด (เรียงใหม่สุดก่อนจาก server)
         document.getElementById('mode').value = getNextModeFromLastMode(lastMode);
@@ -624,6 +722,7 @@
         document.getElementById('adminPanel').style.display = 'block';
         document.getElementById('adminTh').style.display = 'table-cell';
         loadBranchSettings();
+        loadMembers();
       } else {
         stateBox.textContent = '👤 เข้าสู่ระบบสำเร็จ: ' + employee.employeeName;
         stateBox.style.color = '#2563eb';
@@ -632,15 +731,41 @@
       }
       document.getElementById('logoutBtn').style.display = 'block';
       document.getElementById('loginForm').style.display = 'none';
+      checkEmployeeBranchReady(employee);
       autoSelectModeForCurrentEmployee();
       initGeoLocationFetch();
     }
 
+    // ตรวจว่าพนักงานมีสาขาที่ถูกต้องก่อนให้ลงเวลา (เซิร์ฟเวอร์ก็ตรวจซ้ำอีกชั้น)
+    // - ไม่มีสาขาในชีท Employees -> ปิดปุ่มบันทึกเวลา พร้อมบอกให้แจ้งแอดมิน
+    // - มีสาขาแต่ชื่อไม่ตรงกับรายชื่อสาขา -> ปิดปุ่มเช่นกัน
+    // แอดมินไม่ต้องมีสาขา (ระบบบันทึกเป็น "สำนักงานใหญ่" ให้)
+    function checkEmployeeBranchReady(employee) {
+      const btn = document.getElementById('submitAttendanceBtn');
+      let problem = '';
+      if (!employee.isAdmin) {
+        const key = normalizeBranchName(employee.branch);
+        if (!key) {
+          problem = '⚠️ บัญชีของคุณยังไม่ได้กำหนดสาขา จึงบันทึกเวลาไม่ได้ กรุณาแจ้งแอดมินให้ใส่สาขาให้ แล้วออกจากระบบและเข้าใหม่';
+        } else if (BRANCH_LIST.length && !BRANCH_LIST.some(b => normalizeBranchName(b) === key)) {
+          problem = `⚠️ สาขา "${employee.branch}" ของบัญชีคุณไม่มีในรายชื่อสาขา กรุณาแจ้งแอดมินให้แก้ชื่อสาขาให้ตรงกัน`;
+        }
+      }
+      btn.disabled = !!problem;
+      btn.dataset.branchBlocked = problem ? '1' : '';
+      if (problem) showStatus(problem, true);
+    }
+
     function logoutUser() {
       if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }
+      const submitBtn = document.getElementById('submitAttendanceBtn');
+      submitBtn.disabled = false; submitBtn.dataset.branchBlocked = '';
 
       currentEmployee = null; loginIdStr = ''; loginPinStr = '';
       branchConfigCache = [];
+      memberCache = []; closeMemberEdit(); showMemberStatus('');
+      document.getElementById('memberBody').innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--muted);">กด "โหลดรายชื่อ"</td></tr>';
+      document.getElementById('memberSummary').textContent = '';
 
       document.getElementById('loginForm').reset();
       document.getElementById('loginForm').style.display = 'block';
@@ -777,27 +902,67 @@
 
     const DASHBOARD_LIMITS = [1000, 100, 40, 15]; // backend โหมดไม่แนบรูปดึง 1000 แถวได้สบาย ถ้าล้มจะลดจำนวนลงเอง
 
+    // ===== ตัวกรองสาขาในหน้ารายงาน =====
+    // ปัญหาเดิม: ส่งชื่อสาขาให้ server กรองอย่างเดียว ถ้าชื่อสาขาในชีท Attendance (คอลัมน์ E) ไม่ตรงเป๊ะ
+    // (มีช่องว่างเกิน / สระไทยเรียงรหัสต่างกัน) หรือ server ไม่กรองให้ -> เลือกสาขาแล้วได้ผลผิดหรือว่างเปล่า
+    // วิธีแก้: กรองซ้ำฝั่งหน้าเว็บด้วยการเทียบชื่อแบบ normalize เสมอ และถ้า server กรองแล้วได้ 0 แถว
+    // จะดึงทุกสาขามาแล้วกรองเองอีกรอบ
+    function normalizeBranchName(name) {
+      return String(name === undefined || name === null ? '' : name).normalize('NFC').replace(/\s+/g, '');
+    }
+    function filterRowsByBranch(rows, branch) {
+      if (!branch) return rows;
+      if (branch === NO_BRANCH_FILTER) return rows.filter(r => !normalizeBranchName(r.branch));
+      const target = normalizeBranchName(branch);
+      return rows.filter(r => normalizeBranchName(r.branch) === target);
+    }
+
+    async function fetchAttendanceRows(range, branchParam) {
+      // แต่ละแถวมีรูปถ่าย Base64 แนบมาด้วย ถ้าขอทีละมากๆ คำตอบจะใหญ่เกินกว่าที่ Apps Script ส่งกลับได้
+      // -> ได้ 404 จาก script.googleusercontent.com  จึงลดจำนวนลงอัตโนมัติถ้ายังล้มเหลว
+      let lastErr = null;
+      for (const limit of DASHBOARD_LIMITS) {
+        try {
+          return await callWebApi('getRecentAttendance', { startDate: range.startDate, endDate: range.endDate, branch: branchParam, limit: limit });
+        } catch (e) {
+          lastErr = e;
+          if (!e.httpStatus) throw e; // error ที่ server ตอบกลับมาเอง (เช่น สิทธิ์ไม่พอ) ไม่ต้องลองใหม่
+        }
+      }
+      throw lastErr;
+    }
+
     async function loadDashboard() {
       const tbody = document.getElementById('recentBody');
       tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--muted);">⏳ กำลังโหลดข้อมูล...</td></tr>`;
       try {
         const range = getSelectedRange();
-        // แต่ละแถวมีรูปถ่าย Base64 แนบมาด้วย ถ้าขอทีละมากๆ (เดิม 1000) คำตอบจะใหญ่เกินกว่าที่ Apps Script ส่งกลับได้
-        // -> ได้ 404 จาก script.googleusercontent.com  จึงขอทีละน้อย และลดจำนวนลงอัตโนมัติถ้ายังล้มเหลว
-        // (ไม่กระทบระบบ Export .txt ซึ่งเรียก exportAttendanceText แยกต่างหาก และยังดึงครบทุกแถวเหมือนเดิม)
-        let result = null; let lastErr = null;
-        for (const limit of DASHBOARD_LIMITS) {
-          try {
-            result = await callWebApi('getRecentAttendance', { startDate: range.startDate, endDate: range.endDate, branch: range.branch, limit: limit });
-            break;
-          } catch (e) {
-            lastErr = e;
-            if (!e.httpStatus) throw e; // error ที่ server ตอบกลับมาเอง (เช่น สิทธิ์ไม่พอ) ไม่ต้องลองใหม่
+        const wantBranch = range.branch;
+        let result; let rows; let totalMatched;
+
+        if (wantBranch && wantBranch !== NO_BRANCH_FILTER) {
+          // 1) ให้ server กรองก่อน (เร็วสุด) แล้วกรองซ้ำฝั่งหน้าเว็บ กันกรณี server ไม่กรองให้
+          result = await fetchAttendanceRows(range, wantBranch);
+          const serverRows = result.rows || [];
+          rows = filterRowsByBranch(serverRows, wantBranch);
+          totalMatched = (rows.length === serverRows.length) ? (result.totalMatched || rows.length) : rows.length;
+          // 2) server หาไม่เจอเลย -> ดึงทุกสาขามากรองเอง (กรณีชื่อสาขาในชีทสะกด/เว้นวรรคไม่ตรง)
+          if (rows.length === 0) {
+            result = await fetchAttendanceRows(range, '');
+            rows = filterRowsByBranch(result.rows || [], wantBranch);
+            totalMatched = rows.length;
           }
+        } else {
+          result = await fetchAttendanceRows(range, '');
+          rows = filterRowsByBranch(result.rows || [], wantBranch);
+          totalMatched = wantBranch ? rows.length : (result.totalMatched || rows.length);
         }
-        if (!result) throw lastErr;
-        globalCachedRows = result.rows || [];
-        renderRecentAndCalculateSummary(globalCachedRows, result.totalMatched || 0);
+
+        // ถ้าดึงทุกสาขามาแล้วถูกตัดจำนวน (เกิน limit) แต่เรากรองเองฝั่งหน้าเว็บ -> ผลอาจไม่ครบ ให้เตือน
+        const partial = !!wantBranch && result && (result.totalMatched || 0) > (result.rows || []).length && totalMatched === rows.length;
+
+        globalCachedRows = rows;
+        renderRecentAndCalculateSummary(rows, totalMatched, partial);
       } catch (err) {
         console.error(err);
         showStatus('ไม่สามารถโหลดข้อมูลประวัติได้: ' + err.message, true);
@@ -806,7 +971,7 @@
     }
 
     // ⚡ ฟังก์ชันแสดงผลตาราง + คำนวณสรุปผล (การกรองวันที่/สาขาทำที่ server แล้ว ฟังก์ชันนี้แสดงผลตรงๆ)
-    function renderRecentAndCalculateSummary(rows, totalMatched) {
+    function renderRecentAndCalculateSummary(rows, totalMatched, partial) {
       const tbody = document.getElementById('recentBody');
       const isAdminActive = currentEmployee && currentEmployee.isAdmin;
 
@@ -830,10 +995,17 @@
       document.getElementById('serverTime').textContent = 'ซิงค์ระบบเมื่อ: ' + new Date().toLocaleString('th-TH');
 
       const scopeLabel = document.getElementById('scopeLabel');
-      if (totalMatched > total) {
-        scopeLabel.textContent = `📋 พบทั้งหมด ${totalMatched} รายการ แสดงเฉพาะ ${total} รายการล่าสุด (ช่วงวันที่กว้างเกินไป กรุณาแคบช่วงวันที่ลงหากต้องการดูครบทุกรายการ)`;
+      const selectedBranch = document.getElementById('searchBranchFilter').value;
+      const branchText = !selectedBranch ? 'ทุกสาขา' : (selectedBranch === NO_BRANCH_FILTER ? 'ไม่ระบุสาขา' : 'สาขา ' + selectedBranch);
+      if (partial) {
+        scopeLabel.textContent = `📋 ${branchText}: แสดง ${total} รายการ (ช่วงวันที่กว้างเกินไป ข้อมูลอาจไม่ครบ กรุณาแคบช่วงวันที่ลง)`;
+      } else if (totalMatched > total) {
+        scopeLabel.textContent = `📋 ${branchText}: พบทั้งหมด ${totalMatched} รายการ แสดงเฉพาะ ${total} รายการล่าสุด (ช่วงวันที่กว้างเกินไป กรุณาแคบช่วงวันที่ลงหากต้องการดูครบทุกรายการ)`;
       } else {
-        scopeLabel.textContent = '📋 แสดงเฉพาะประวัติของช่วงวันที่และสาขาที่เลือกไว้ด้านบน';
+        // ตอนเลือก "ทุกสาขา" บอกด้วยว่ามีกี่แถวที่ไม่มีชื่อสาขา (แถวพวกนี้จะไม่โผล่เวลาเลือกสาขาใดสาขาหนึ่ง)
+        const noBranchCount = !selectedBranch ? rows.filter(r => !normalizeBranchName(r.branch)).length : 0;
+        scopeLabel.textContent = `📋 แสดงประวัติของ${branchText} ${total} รายการ` +
+          (noBranchCount ? ` · ⚠️ ${noBranchCount} รายการไม่มีชื่อสาขา (จะไม่แสดงเมื่อเลือกสาขาใดสาขาหนึ่ง)` : '');
       }
 
       if (rows.length === 0) {
@@ -944,10 +1116,145 @@
         // adminId / pin (ตัวนอก) = User/PIN ของ "แอดมินที่ล็อกอินอยู่" ใช้ยืนยันสิทธิ์ ไม่ใช่ของพนักงานใหม่
         const res = await callWebApi('addEmployee', { newEmpData: { id, name, dept, pin, branch }, adminId: loginIdStr, pin: loginPinStr });
         showStatus(res.message);
+        loadMembers(); // อัปเดตตารางจัดการสมาชิกให้เห็นคนที่เพิ่งเพิ่ม
         document.getElementById('newEmpId').value = ''; document.getElementById('newEmpName').value = '';
         document.getElementById('newEmpDept').value = ''; document.getElementById('newEmpPin').value = '';
       } catch(err) { showStatus(err.message, true); }
     }));
+
+    // ============== Admin: จัดการสมาชิก (ดู / ค้นหา / แก้ไข / ระงับ / ลบ) ==============
+    let memberCache = [];
+    let editingMemberId = null;
+
+    function showMemberStatus(message, isError) {
+      const el = document.getElementById('memberStatus');
+      el.textContent = message || '';
+      el.style.color = isError ? 'var(--danger)' : 'var(--success)';
+    }
+
+    async function loadMembers() {
+      if (!currentEmployee || !currentEmployee.isAdmin) return;
+      const tbody = document.getElementById('memberBody');
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--muted);">⏳ กำลังโหลดรายชื่อ...</td></tr>`;
+      try {
+        memberCache = await callWebApi('listEmployees', { adminId: loginIdStr, pin: loginPinStr }) || [];
+        renderMembers();
+      } catch (err) {
+        memberCache = [];
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--danger);">❌ โหลดรายชื่อไม่สำเร็จ: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderMembers() {
+      const tbody = document.getElementById('memberBody');
+      const q = document.getElementById('memberSearch').value.trim().toLowerCase();
+      const bf = document.getElementById('memberBranchFilter').value;
+
+      const list = memberCache.filter(m => {
+        if (bf === NO_BRANCH_FILTER) { if (m.branchValid) return false; }
+        else if (bf && normalizeBranchName(m.branch) !== normalizeBranchName(bf)) return false;
+        if (q && !(`${m.id} ${m.name} ${m.dept}`.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      const noBranch = memberCache.filter(m => !m.branchValid).length;
+      const inactive = memberCache.filter(m => !m.active).length;
+      document.getElementById('memberSummary').textContent =
+        `ทั้งหมด ${memberCache.length} คน · แสดง ${list.length} คน` +
+        (inactive ? ` · ระงับ ${inactive} คน` : '') +
+        (noBranch ? ` · ⚠️ ยังไม่มีสาขา/สาขาไม่ถูกต้อง ${noBranch} คน` : '');
+
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--muted);">ไม่พบพนักงานตามเงื่อนไข</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(m => {
+        const branchCell = m.branchValid
+          ? `<span class="branch-tag">🏢 ${escapeHtml(m.branch)}</span>`
+          : `<span style="color:var(--danger); font-weight:600;">⚠️ ${m.branch ? escapeHtml(m.branch) + ' (ไม่ตรงชีท Branches)' : 'ยังไม่มีสาขา'}</span>`;
+        const statusCell = m.active
+          ? '<span style="color:var(--success); font-weight:600;">ใช้งาน</span>'
+          : '<span style="color:var(--danger); font-weight:600;">ระงับ</span>';
+        return `<tr>
+          <td><b>${escapeHtml(m.id)}</b><br/><span class="small">${escapeHtml(m.name)}${m.dept ? ' · ' + escapeHtml(m.dept) : ''}</span></td>
+          <td style="vertical-align:middle;">${branchCell}</td>
+          <td style="vertical-align:middle;">${statusCell}</td>
+          <td style="vertical-align:middle; white-space:nowrap;">
+            <button type="button" class="warning admin-btn" data-member-action="edit" data-member-id="${escapeHtml(m.id)}">แก้ไข</button>
+            <button type="button" class="danger admin-btn" data-member-action="delete" data-member-id="${escapeHtml(m.id)}">ลบ</button>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    function openMemberEdit(m) {
+      editingMemberId = m.id;
+      document.getElementById('memberEditOriginal').textContent = m.id;
+      document.getElementById('memberEditId').value = m.id;
+      document.getElementById('memberEditName').value = m.name;
+      document.getElementById('memberEditDept').value = m.dept;
+      const sel = document.getElementById('memberEditBranch');
+      const match = Array.from(sel.options).find(o => normalizeBranchName(o.value) === normalizeBranchName(m.branch));
+      sel.value = match ? match.value : (sel.options[0] ? sel.options[0].value : '');
+      document.getElementById('memberEditStatus').value = m.active ? 'true' : 'false';
+      document.getElementById('memberEditPin').value = '';
+      const box = document.getElementById('memberEditBox');
+      box.style.display = 'block';
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (!match) showMemberStatus('⚠️ พนักงานคนนี้ยังไม่มีสาขาที่ถูกต้อง กรุณาเลือกสาขาแล้วกดบันทึก', true);
+    }
+
+    function closeMemberEdit() {
+      editingMemberId = null;
+      document.getElementById('memberEditBox').style.display = 'none';
+      document.getElementById('memberEditPin').value = '';
+    }
+
+    document.getElementById('memberBody').addEventListener('click', async function (e) {
+      const btn = e.target.closest('button[data-member-action]');
+      if (!btn) return;
+      const m = memberCache.find(x => String(x.id) === String(btn.dataset.memberId));
+      if (!m) return;
+      if (btn.dataset.memberAction === 'edit') {
+        openMemberEdit(m);
+      } else if (btn.dataset.memberAction === 'delete') {
+        if (String(m.id).toLowerCase() === String(loginIdStr).toLowerCase()) return showMemberStatus('ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้', true);
+        if (!confirm(`ยืนยันลบพนักงาน ${m.name} (${m.id}) ออกจากระบบ?\n\n• ประวัติการลงเวลาเดิมจะยังอยู่ครบ\n• ถ้าแค่ต้องการห้ามล็อกอินชั่วคราว แนะนำกด "แก้ไข" แล้วตั้งสถานะเป็น "ระงับ" แทน`)) return;
+        btn.disabled = true;
+        try {
+          const res = await callWebApi('deleteEmployee', { empId: m.id, adminId: loginIdStr, pin: loginPinStr });
+          showMemberStatus(res.message, false);
+          if (editingMemberId === m.id) closeMemberEdit();
+          await loadMembers();
+        } catch (err) { showMemberStatus('❌ ' + err.message, true); btn.disabled = false; }
+      }
+    });
+
+    document.getElementById('memberSaveBtn').addEventListener('click', withLoading(document.getElementById('memberSaveBtn'), '⏳ กำลังบันทึก...', async function () {
+      if (!editingMemberId) return;
+      const data = {
+        id: document.getElementById('memberEditId').value.trim(),
+        name: document.getElementById('memberEditName').value.trim(),
+        dept: document.getElementById('memberEditDept').value.trim(),
+        branch: document.getElementById('memberEditBranch').value,
+        active: document.getElementById('memberEditStatus').value === 'true',
+        pin: document.getElementById('memberEditPin').value.trim()
+      };
+      if (!data.id || !data.name || !data.branch) return showMemberStatus('กรุณากรอกรหัสพนักงาน, ชื่อ-นามสกุล และเลือกสาขาให้ครบ', true);
+      if (data.pin && data.pin.length < 4) return showMemberStatus('PIN ต้องมีอย่างน้อย 4 ตัว', true);
+      if (data.id !== editingMemberId && !confirm(`เปลี่ยนรหัสพนักงานจาก ${editingMemberId} เป็น ${data.id}?\nประวัติการลงเวลาเก่าจะยังเป็นรหัสเดิม และรหัสใหม่ต้องตรงกับเครื่องสแกน ZK`)) return;
+      try {
+        const res = await callWebApi('updateEmployee', { originalId: editingMemberId, data, adminId: loginIdStr, pin: loginPinStr });
+        showMemberStatus(res.message, false);
+        closeMemberEdit();
+        await loadMembers();
+      } catch (err) { showMemberStatus('❌ ' + err.message, true); }
+    }));
+
+    document.getElementById('memberCancelBtn').addEventListener('click', function () { closeMemberEdit(); showMemberStatus(''); });
+    document.getElementById('reloadMembersBtn').addEventListener('click', loadMembers);
+    document.getElementById('memberSearch').addEventListener('input', renderMembers);
+    document.getElementById('memberBranchFilter').addEventListener('change', renderMembers);
 
     function initiateEditRow(row) {
       activeEditingRowId = row.rowId;
@@ -955,6 +1262,11 @@
       document.getElementById('targetRowLabel').textContent = row.rowId;
       document.getElementById('editEmpId').value = row.employeeId; document.getElementById('editEmpName').value = row.employeeName;
       document.getElementById('editMode').value = row.mode; document.getElementById('editNote').value = row.note || '';
+      // เลือกสาขาเดิมของแถวไว้ให้ ถ้าแถวไม่มีสาขา จะเป็น "ไม่เปลี่ยนสาขา" ให้แอดมินเลือกเติมเอง
+      const editBranchEl = document.getElementById('editBranch');
+      const rowKey = normalizeBranchName(row.branch);
+      const match = rowKey ? Array.from(editBranchEl.options).find(o => o.value && normalizeBranchName(o.value) === rowKey) : null;
+      editBranchEl.value = match ? match.value : '';
       document.getElementById('editControls').style.display = 'block';
       document.getElementById('editControls').scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -968,7 +1280,8 @@
             employeeId: document.getElementById('editEmpId').value.trim(),
             employeeName: document.getElementById('editEmpName').value.trim(),
             mode: document.getElementById('editMode').value,
-            note: document.getElementById('editNote').value.trim()
+            note: document.getElementById('editNote').value.trim(),
+            branch: document.getElementById('editBranch').value // ว่าง = ไม่เปลี่ยน
           },
           expectedEmployeeId: activeEditingOriginalEmpId,
           adminId: loginIdStr, pin: loginPinStr
@@ -1166,6 +1479,7 @@
     document.getElementById('exportBtn').addEventListener('click', withLoading(document.getElementById('exportBtn'), '⏳ กำลังสร้างไฟล์...', async function () {
       try {
         const range = getSelectedRange();
+        if (range.branch === NO_BRANCH_FILTER) { showStatus('ตัวเลือก "ไม่ระบุสาขา" ใช้ดูบนหน้าจอเท่านั้น กรุณาเลือก "ทุกสาขา" หรือสาขาที่ต้องการก่อนดึงไฟล์', true); return; }
         const text = await callWebApi('exportAttendanceText', { startDate: range.startDate, endDate: range.endDate, branch: range.branch });
         if (!text) { showStatus('ไม่มีข้อมูลสำหรับส่งออกในช่วงที่เลือก', true); return; }
         const blob = new Blob([text], { type: 'text/plain;charset=utf-8;' });
