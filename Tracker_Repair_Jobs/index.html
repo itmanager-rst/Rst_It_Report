@@ -230,6 +230,23 @@
   .ec-stat div { background: var(--line-2); border-radius: 8px; padding: 6px 12px; font-size: .8rem; }
   .ec-stat b { font-size: 1rem; }
 
+  /* ---------- (r12) สรุปผลรายเดือน / รายปี (ผู้บริหาร) ---------- */
+  .sum-ctl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .sum-ctl .form-select { width: auto; font-size: .85rem; border-color: var(--line); border-radius: 8px; }
+  .sum-tile { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; height: 100%; background: #fff; }
+  .sum-tile .lbl { font-size: .8rem; color: var(--ink-2); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .sum-tile .lbl .dot { width: 8px; height: 8px; border-radius: 2px; background: var(--kc, var(--ink-3)); }
+  .sum-tile .val { font-size: 1.8rem; font-weight: 700; line-height: 1.15; }
+  .sum-tile .sub { font-size: .74rem; color: var(--ink-3); }
+  .sum-tile.main { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+  .delta { font-size: .74rem; font-weight: 600; white-space: nowrap; }
+  .delta.good { color: #15803d; } .delta.bad { color: var(--danger); } .delta.flat { color: var(--ink-3); }
+  .sum-eq { font-size: .76rem; color: var(--ink-3); margin-top: 8px; }
+  .sum-tbl { font-size: .8rem; margin: 0; }
+  .sum-tbl th { font-size: .72rem; color: var(--ink-2); font-weight: 600; background: #fafbfc; white-space: nowrap; }
+  .sum-tbl td, .sum-tbl th { padding: 6px 8px; }
+  .sum-tbl tfoot td { font-weight: 700; border-top: 2px solid var(--line); }
+
   /* ---------- (r10) หน้าสถานะระหว่างโหลดแอป ---------- */
   .loading { position: fixed; inset: 0; background: rgba(245,246,248,.82); display: flex; align-items: center; justify-content: center; z-index: 2000; padding: 16px;
     transition: opacity .25s ease, visibility .25s ease; }
@@ -318,6 +335,8 @@
   .rp-tbl .c { text-align: center; white-space: nowrap; }
   .rp-tbl .nw { white-space: nowrap; }
   .rp-tbl tr.od td { background: #fff1f2; }
+  /* (r12) แถวว่างต่อท้ายตาราง — ให้ช่างเขียนเพิ่มด้วยมือจนเต็มหน้า */
+  .rp-tbl tr.blank td { height: 8mm; padding: 0; }
   .rp-red { color: #c8102e; font-weight: 700; }
   .rp-small { font-size: 8pt; color: #333; }
   .rp-note { border: 1px solid #000; padding: 5px 8px; margin-top: 8px; font-size: 9.5pt; min-height: 28px; }
@@ -434,6 +453,49 @@
 
     <!-- ================= (r09) โครงการ (ตามตัวกรองโครงการใน Ecount) ================= -->
     <section class="proj-bar mb-3" id="projBar"></section>
+
+    <!-- ================= (r12) สรุปผลรายเดือน / รายปี ================= -->
+    <section class="panel mb-3" id="sumPanel">
+      <div class="panel-hd flex-wrap">
+        <div>
+          <h2 class="panel-title"><i class="bi bi-calendar3"></i> สรุปผลตามช่วงเวลา</h2>
+          <div class="panel-sub" id="sumSub">-</div>
+        </div>
+        <div class="sum-ctl">
+          <div class="seg" id="sumModeSeg">
+            <button type="button" data-mode="month" class="active">รายเดือน</button>
+            <button type="button" data-mode="year">รายปี</button>
+          </div>
+          <select id="sumMonth" class="form-select" aria-label="เดือน"></select>
+          <select id="sumYear" class="form-select" aria-label="ปี"></select>
+        </div>
+      </div>
+      <div class="panel-bd">
+        <div class="row g-2 mb-1">
+          <div class="col-6 col-md-3"><div class="sum-tile"><div class="lbl"><span class="dot" style="--kc:#9ca3af"></span>ยกมาต้นงวด</div><div class="val num" id="sCarry">–</div><div class="sub" id="sCarrySub">งานค้างจากงวดก่อน</div></div></div>
+          <div class="col-6 col-md-3"><div class="sum-tile main"><div class="lbl"><span class="dot" style="--kc:#2a78d6"></span>1. เปิดงานใหม่</div><div class="val num" id="sOpened">–</div><div class="sub" id="sOpenedSub">-</div></div></div>
+          <div class="col-6 col-md-3"><div class="sum-tile main"><div class="lbl"><span class="dot" style="--kc:#15803d"></span>2. ซ่อมเสร็จ</div><div class="val num" id="sDone">–</div><div class="sub" id="sDoneSub">-</div></div></div>
+          <div class="col-6 col-md-3"><div class="sum-tile main"><div class="lbl"><span class="dot" style="--kc:#eb6834"></span>3. งานค้าง <span class="fw-normal" id="sOpenAt">ณ สิ้นงวด</span></div><div class="val num" id="sOpen">–</div><div class="sub" id="sOpenSub">-</div></div></div>
+        </div>
+        <div class="sum-eq" id="sumEq"></div>
+        <div class="row g-3 mt-1">
+          <div class="col-lg-8">
+            <div class="fw-semibold small mb-1" id="sumChartTitle">แนวโน้มรายเดือน</div>
+            <div class="chart-box" style="height:260px"><canvas id="sumChart" role="img" aria-label="กราฟเปิดงาน เสร็จ และงานค้างรายเดือน"></canvas></div>
+          </div>
+          <div class="col-lg-4">
+            <div class="fw-semibold small mb-1">แยกตามประเภทงาน</div>
+            <div class="table-responsive">
+              <table class="table sum-tbl">
+                <thead><tr><th>ประเภทงาน</th><th class="text-end">เปิดใหม่</th><th class="text-end">เสร็จ</th><th class="text-end">ค้าง</th></tr></thead>
+                <tbody id="sumTypeBody"></tbody>
+                <tfoot id="sumTypeFoot"></tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- ================= KPI ================= -->
     <section class="row g-2 g-md-3 mb-3" id="kpiRow">
@@ -801,6 +863,7 @@
             <div class="col-12 d-flex flex-wrap gap-3 mt-2">
               <div class="form-check"><input class="form-check-input" type="checkbox" id="pSum" checked><label class="form-check-label small" for="pSum">แสดงสรุปจำนวนด้านบน</label></div>
               <div class="form-check"><input class="form-check-input" type="checkbox" id="pSign" checked><label class="form-check-label small" for="pSign">แสดงช่องลงชื่อ</label></div>
+              <div class="form-check" id="pFillWrap"><input class="form-check-input" type="checkbox" id="pFill" checked><label class="form-check-label small" for="pFill">เติมแถวว่างให้เต็มหน้า (ให้ช่างเขียนเพิ่ม)</label></div>
             </div>
           </div>
         </div>
@@ -916,6 +979,7 @@
     sortKey: '', sortDir: 1, page: 1, charts: {},
     selected: {}, byKey: {}, view: [], pin: '',
     form: { mode: 'add', job: null, slaTouched: false }, delItems: [],
+    sum: { mode: 'month', year: 0, month: 0 },
     project: '', listView: 'ecount', ec: { search: '', dir: '', page: 1, sortDir: -1 }, ecImport: null,
   };
 
@@ -935,6 +999,12 @@
     $('btnRefresh').addEventListener('click', function () { loadData(false); });
     $('connStatus').addEventListener('click', function () { loadData(false); });
     bindEcountEvents();
+    // ---- (r12) สรุปผลรายเดือน / รายปี
+    document.querySelectorAll('#sumModeSeg button').forEach(function (b) {
+      b.addEventListener('click', function () { ST.sum.mode = b.getAttribute('data-mode'); renderSummary(deptJobs()); });
+    });
+    $('sumMonth').addEventListener('change', function (e) { ST.sum.month = +e.target.value; renderSummary(deptJobs()); });
+    $('sumYear').addEventListener('change', function (e) { ST.sum.year = +e.target.value; renderSummary(deptJobs()); });
     var t;
     $('searchInput').addEventListener('input', function (e) {
       // กันบั๊ก: เบราว์เซอร์ (Chrome) เติมชื่อผู้ใช้/อีเมลที่จำไว้ลงช่องค้นหาเองตอนคลิก/ติ๊กเลือก
@@ -1214,7 +1284,7 @@
   function renderBrand() {
     var c = ST.company;
     $('brandLogo').innerHTML = c.logoUrl ? '<img src="' + esc(c.logoUrl) + '" alt="logo">' : 'RST';
-    $('footerLabel').textContent = '© ' + c.nameTh + ' · ข้อมูลจาก Google Sheets · รีเฟรชอัตโนมัติทุก 5 นาที · หน้าเว็บ r11 · Backend ' + (ST.data.codeVersion || 'เวอร์ชันเก่า (ยังไม่ได้ Deploy ใหม่)');
+    $('footerLabel').textContent = '© ' + c.nameTh + ' · ข้อมูลจาก Google Sheets · รีเฟรชอัตโนมัติทุก 5 นาที · หน้าเว็บ r12 · Backend ' + (ST.data.codeVersion || 'เวอร์ชันเก่า (ยังไม่ได้ Deploy ใหม่)');
   }
 
   function keyOf(j) { return j.ticketId ? 't:' + j.ticketId : 'r:' + j.row; }
@@ -1234,6 +1304,7 @@
     var jobs = deptJobs();
     renderFilters(jobs);
     renderKPIs(jobs);
+    renderSummary(jobs);
     renderTechChart(jobs);
     renderAgeChart(jobs);
     renderDelayChart(jobs);
@@ -1293,6 +1364,125 @@
     $('kDone').textContent = c.done;
     $('kDoneSub').textContent = c.doneMonth ? 'เดือนนี้ ' + c.doneMonth + ' งาน' : 'Completed';
     document.querySelector('.kpi-overdue').classList.toggle('alert-on', c.overdue > 0);
+  }
+
+  // ------------------------------------------------------------------ (r12) สรุปผลรายเดือน / รายปี
+  //   เปิดงานใหม่ = Start_Date อยู่ในงวด
+  //   ซ่อมเสร็จ   = สถานะ "ซ่อมเสร็จแล้ว" และ Actual_Finish_Date อยู่ในงวด
+  //   งานค้าง     = เปิดก่อน/ในงวด และยังไม่เสร็จ ณ วันสิ้นงวด (ถ้างวดยังไม่จบ = ณ วันนี้)
+  //   ไม่นับงาน "ยกเลิก" ทุกตัวเลข (ไม่มีวันที่ยกเลิกในชีต)
+  var TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  var TH_MONTHS_L = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+  function doneDateOf(j) { return j.status === S.DONE ? (j.actualDate || j.startDate || '') : ''; }
+  function monthRange(y, m) { // m = 1..12
+    var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return { start: y + '-' + pad(m) + '-01', end: y + '-' + pad(m) + '-' + pad(last) };
+  }
+  function periodOf(mode, y, m) { return mode === 'year' ? { start: y + '-01-01', end: y + '-12-31' } : monthRange(y, m); }
+
+  function periodStats(jobs, start, end) {
+    var today = ST.data.today, asOf = end < today ? end : today;
+    var o = { carry: 0, opened: 0, done: 0, open: 0, doneOnTime: 0, openOverdue: 0 };
+    jobs.forEach(function (j) {
+      if (j.status === S.CANCEL || !j.startDate) return;
+      var dd = doneDateOf(j);
+      if (j.startDate < start && !(dd && dd < start)) o.carry++;
+      if (j.startDate >= start && j.startDate <= end) o.opened++;
+      if (dd && dd >= start && dd <= end) { o.done++; if (j.targetDate && dd <= j.targetDate) o.doneOnTime++; }
+      if (j.startDate <= asOf && !(dd && dd <= asOf)) { o.open++; if (j.targetDate && j.targetDate < asOf) o.openOverdue++; }
+    });
+    return o;
+  }
+
+  function deltaHtml(cur, prev, upIs, unit) {
+    var d = cur - prev;
+    if (!d) return '<span class="delta flat">เท่ากับ' + unit + '</span>';
+    var cls = upIs === 'neutral' ? 'flat' : ((d > 0) === (upIs === 'good') ? 'good' : 'bad');
+    return '<span class="delta ' + cls + '">' + (d > 0 ? '▲ ' : '▼ ') + Math.abs(d) + ' จาก' + unit + '</span>';
+  }
+
+  function renderSummary(jobs) {
+    if (!ST.data) return;
+    var today = ST.data.today, ty = +today.slice(0, 4), tm = +today.slice(5, 7);
+    if (!ST.sum.year) { ST.sum.year = ty; ST.sum.month = tm; }
+    var mode = ST.sum.mode, y = ST.sum.year, m = ST.sum.month;
+
+    // ตัวเลือกปี: ตั้งแต่ปีที่มีงานแรกสุด ถึงปีปัจจุบัน (แสดงเป็น พ.ศ.)
+    var minY = ty;
+    ST.data.jobs.forEach(function (j) { var yy = +(j.startDate || '').slice(0, 4); if (yy && yy < minY) minY = yy; });
+    var yOpts = '';
+    for (var yy = ty; yy >= minY; yy--) yOpts += '<option value="' + yy + '">' + (yy + 543) + '</option>';
+    $('sumYear').innerHTML = yOpts; $('sumYear').value = y;
+    $('sumMonth').innerHTML = TH_MONTHS_L.map(function (n, i) { return '<option value="' + (i + 1) + '">' + n + '</option>'; }).join('');
+    $('sumMonth').value = m;
+    $('sumMonth').classList.toggle('d-none', mode !== 'month');
+    document.querySelectorAll('#sumModeSeg button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-mode') === mode); });
+
+    var p = periodOf(mode, y, m);
+    var pp = mode === 'year' ? periodOf('year', y - 1) : (m === 1 ? periodOf('month', y - 1, 12) : periodOf('month', y, m - 1));
+    var unit = mode === 'year' ? 'ปีก่อน' : 'เดือนก่อน';
+    var c = periodStats(jobs, p.start, p.end), pv = periodStats(jobs, pp.start, pp.end);
+    var label = mode === 'year' ? 'ปี ' + (y + 543) : TH_MONTHS_L[m - 1] + ' ' + (y + 543);
+    var running = p.end >= today;
+
+    var scope = [ST.dept || 'ทุกสถานที่'];
+    if (ST.project) scope.push('โครงการ: ' + ST.project);
+    $('sumSub').textContent = label + ' (' + fmtDate(p.start) + ' – ' + fmtDate(p.end) + ')' + (running ? ' · งวดปัจจุบัน ข้อมูลถึงวันนี้' : '') + ' · ' + scope.join(' · ');
+    $('sCarry').textContent = c.carry;
+    $('sOpened').textContent = c.opened;
+    $('sOpenedSub').innerHTML = deltaHtml(c.opened, pv.opened, 'neutral', unit);
+    $('sDone').textContent = c.done;
+    $('sDoneSub').innerHTML = deltaHtml(c.done, pv.done, 'good', unit) +
+      (c.done ? ' · ตามเป้า ' + Math.round(c.doneOnTime / c.done * 100) + '%' : '');
+    $('sOpenAt').textContent = running ? 'ณ วันนี้' : 'ณ สิ้นงวด';
+    $('sOpen').textContent = c.open;
+    $('sOpenSub').innerHTML = deltaHtml(c.open, pv.open, 'bad', unit) + (c.openOverdue ? ' · <span class="text-danger">เกินกำหนด ' + c.openOverdue + '</span>' : '');
+    $('sumEq').textContent = 'ยกมา ' + c.carry + ' + เปิดใหม่ ' + c.opened + ' − เสร็จ ' + c.done + ' = ค้าง ' + c.open + ' งาน · ไม่นับงานที่ยกเลิก';
+
+    // แยกตามประเภทงาน
+    var types = uniq(jobs.map(function (j) { return j.jobType; }));
+    var rows = types.map(function (t) {
+      var s = periodStats(jobs.filter(function (j) { return j.jobType === t; }), p.start, p.end);
+      return { t: t, s: s };
+    }).filter(function (r) { return r.s.opened || r.s.done || r.s.open; });
+    $('sumTypeBody').innerHTML = rows.length ? rows.map(function (r) {
+      return '<tr><td>' + esc(r.t) + '</td><td class="text-end num">' + r.s.opened + '</td><td class="text-end num">' + r.s.done + '</td><td class="text-end num">' + r.s.open + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="text-center text-secondary py-3">ไม่มีงานในช่วงนี้</td></tr>';
+    $('sumTypeFoot').innerHTML = '<tr><td>รวม</td><td class="text-end num">' + c.opened + '</td><td class="text-end num">' + c.done + '</td><td class="text-end num">' + c.open + '</td></tr>';
+
+    // กราฟรายเดือนของปีที่เลือก (เดือนในอนาคตเว้นว่าง)
+    var opened = [], done = [], open = [];
+    for (var i = 1; i <= 12; i++) {
+      var r = monthRange(y, i);
+      if (r.start > today) { opened.push(null); done.push(null); open.push(null); continue; }
+      var s = periodStats(jobs, r.start, r.end);
+      opened.push(s.opened); done.push(s.done); open.push(s.open);
+    }
+    var hl = function (col) { return TH_MONTHS.map(function (_, i) { return mode === 'month' && i + 1 !== m ? col + '59' : col; }); };
+    $('sumChartTitle').textContent = 'แนวโน้มรายเดือน ปี ' + (y + 543) + (mode === 'month' ? ' · เน้นเดือน ' + TH_MONTHS_L[m - 1] : '');
+    upsert('sum', 'sumChart', {
+      type: 'bar',
+      data: { labels: TH_MONTHS, datasets: [
+        Object.assign({ label: 'เปิดงานใหม่', data: opened, backgroundColor: hl('#2a78d6'), order: 2 }, BAR),
+        Object.assign({ label: 'ซ่อมเสร็จ', data: done, backgroundColor: hl('#15803d'), order: 2 }, BAR),
+        { type: 'line', label: 'งานค้างสิ้นเดือน', data: open, borderColor: '#eb6834', backgroundColor: '#eb6834', borderWidth: 2, pointRadius: 3, tension: .25, spanGaps: false, order: 1 },
+      ] },
+      options: baseOpts({
+        scales: {
+          x: { grid: { display: false }, border: { display: false } },
+          y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f3f5' }, border: { display: false } },
+        },
+        plugins: Object.assign(baseOpts().plugins, {
+          legend: { display: true, position: 'top', align: 'start', labels: { boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 2 } },
+          tooltip: Object.assign(baseOpts().plugins.tooltip, { mode: 'index', intersect: false }),
+        }),
+        onClick: function (e, els) {
+          if (!els.length) return;
+          ST.sum.mode = 'month'; ST.sum.month = els[0].index + 1; renderSummary(deptJobs());
+        },
+      }),
+    });
   }
 
   // ------------------------------------------------------------------ charts
@@ -1723,6 +1913,7 @@
     $('pTitleWrap').classList.toggle('d-none', fmt !== 'table');   // หัวข้อรายงานใช้กับแบบตารางเท่านั้น
     $('pOrientWrap').classList.toggle('d-none', fmt === 'half');   // ใบสั่งซ่อมเป็นแนวตั้งเสมอ
     $('pDetailWrap').classList.toggle('d-none', !card);
+    $('pFillWrap').classList.toggle('d-none', fmt !== 'table');    // แถวว่างเต็มหน้า ใช้กับแบบตาราง
     $('pSaveWrap').classList.toggle('d-none', !ST.printOne);
     $('pDetailMulti').classList.toggle('d-none', !!ST.printOne);
   }
@@ -1749,7 +1940,7 @@
       scope: r('pScope'), format: r('pFormat') || 'table', orientation: $('pOrient').value,
       title: $('pTitleIn').value.trim() || 'รายงานติดตามสถานะงานซ่อม / PM',
       by: $('pBy').value.trim(), note: $('pNote').value.trim(), detail: $('pDetail').value.trim(),
-      sum: $('pSum').checked, sign: $('pSign').checked,
+      sum: $('pSum').checked, sign: $('pSign').checked, fill: $('pFill').checked,
     };
   }
 
@@ -1775,6 +1966,7 @@
     if (document.fonts && document.fonts.ready) waits.push(document.fonts.ready);
     Promise.all(waits).then(function () {
       if (opt.format === 'card') fitCardsToPage(opt.orientation || 'portrait');
+      if (opt.format === 'table' && opt.fill) fitTableToPage(orient);
       setTimeout(function () { window.print(); }, 150);
     });
   }
@@ -1793,6 +1985,32 @@
       if (!body) return;
       while (card.offsetHeight > limit && body.rows.length > 6) body.deleteRow(-1);
     });
+    Object.assign(area.style, keep);
+  }
+
+  // (r12) รายงานแบบตาราง : เติมแถวว่างต่อท้ายจนเต็มหน้าสุดท้ายพอดี (เส้นคอลัมน์ยาวลงถึงล่างกระดาษ)
+  //   สร้างแถวว่างเผื่อไว้ใน tableReportHtml แล้วตรงนี้วัดความสูงจริง เก็บไว้เท่าที่ไม่ล้นไปหน้าใหม่
+  function fitTableToPage(orientation) {
+    var area = $('printArea');
+    var tbody = area.querySelector('.rp-tbl tbody');
+    if (!tbody) return;
+    var blanks = Array.prototype.slice.call(tbody.querySelectorAll('tr.blank'));
+    if (!blanks.length) return;
+    var MM = 96 / 25.4;
+    var land = orientation === 'landscape';
+    var widthMm = (land ? 297 : 210) - 20;                      // ขอบซ้าย-ขวา 10 มม.
+    var pageH = ((land ? 210 : 297) - 22 - 4) * MM;            // ขอบบน 10 + ล่าง 12 + เผื่อ 4 มม.
+    var keep = { display: area.style.display, position: area.style.position, left: area.style.left, top: area.style.top, width: area.style.width };
+    Object.assign(area.style, { display: 'block', position: 'absolute', left: '-10000px', top: '0', width: widthMm + 'mm' });
+    blanks.forEach(function (r) { r.remove(); });
+    var h0 = area.offsetHeight;
+    var theadH = area.querySelector('.rp-tbl thead').offsetHeight;   // หัวตารางพิมพ์ซ้ำทุกหน้า
+    var pages = Math.max(1, Math.ceil(h0 / pageH));
+    var target = pages * pageH - (pages - 1) * (theadH + 2 * MM);
+    for (var i = 0; i < blanks.length; i++) {
+      tbody.appendChild(blanks[i]);
+      if (area.offsetHeight > target) { blanks[i].remove(); break; }
+    }
     Object.assign(area.style, keep);
   }
 
@@ -1859,6 +2077,11 @@
       ];
       return '<tr' + (j.isOverdue ? ' class="od"' : '') + '>' + cells.join('') + '</tr>';
     }).join('');
+    // (r12) แถวว่างเผื่อไว้ — fitTableToPage() จะตัดส่วนเกินออกให้พอดีหน้าก่อนสั่งพิมพ์
+    if (opt.fill) {
+      var blankRow = '<tr class="blank">' + th.map(function () { return '<td></td>'; }).join('') + '</tr>';
+      for (var b = 0; b < 45; b++) body += blankRow;
+    }
 
     var note = opt.note ? '<div class="rp-note"><b>หมายเหตุ:</b> ' + esc(opt.note) + '</div>' : '';
     return '<div>' + head + title + sum +
