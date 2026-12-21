@@ -831,8 +831,13 @@
                         <span style="font-size: 11px; font-weight: normal; color: #94a3b8;" id="sort-indicator"></span>
                         <span style="font-size: 12px; font-weight: normal; color: #64748b;" id="page-info">หน้า 1</span>
                         <button type="button" class="btn btn-primary" id="btn-print-call-list" style="padding:4px 10px; font-size:11.5px;" onclick="printCallList()" title="พิมพ์ชื่อ + เบอร์ของผลค้นหาทั้งหมด พร้อมช่องว่างให้เขียนผลติดตาม">🖨️ พิมพ์รายชื่อโทร</button>
+                        <button type="button" class="btn" id="btn-show-unfollowed" style="background:#f97316; color:#fff; padding:4px 10px; font-size:11.5px;" onclick="showUnfollowedList()" title="แสดงเฉพาะลูกค้าตามวันที่ที่กรองไว้ ที่เซลล์ยังไม่ได้บันทึกติดตาม (รวมลูกค้าเดิมที่ส่งข้อมูลซ้ำในช่วงนั้น)">📵 ยังไม่ได้โทร</button>
                         <button type="button" class="btn btn-secondary" style="padding:4px 10px; font-size:11.5px;" onclick="openTableSettingsModal()">⚙️ ตั้งค่าตาราง</button>
                     </div>
+                </div>
+                <div id="unfollowed-banner" style="display:none; margin:0 0 8px; padding:8px 12px; border-radius:8px; background:#fff7ed; border:1px solid #fdba74; color:#9a3412; font-size:12.5px; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <span id="unfollowed-banner-text"></span>
+                    <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:11.5px; margin-left:auto;" onclick="exitUnfollowedMode_()">✖ กลับไปผลค้นหาปกติ</button>
                 </div>
                 <div class="table-responsive">
                     <table id="main-table">
@@ -4096,6 +4101,7 @@
         let _dataLoadNotifyId = null; // (r40) แถบ "กำลังโหลดข้อมูล" ของตารางหลัก (มีได้ทีละอันเดียว)
         function fetchDataFromServer(page = 1) {
             currentPage = page;
+            if (_unfollowedMode) { _unfollowedMode = false; const ub = document.getElementById('unfollowed-banner'); if (ub) ub.style.display = 'none'; } // (r87)
             const tbody = document.querySelector('#main-table tbody');
             tbody.innerHTML = '<tr><td colspan="99" style="text-align: center; padding: 20px;">⚡ กำลังดึงข้อมูล...</td></tr>';
             crmNotify.dismiss(_dataLoadNotifyId);
@@ -4881,7 +4887,8 @@
                     printBtn.disabled = false;
                     printBtn.title = 'พิมพ์แบบฟอร์มติดตามลูกค้าของ ' + fullName;
                     resetFormState();
-                    fetchDataFromServer(currentPage);
+                    if (_unfollowedMode) unfollowedDropRow_(rid); // (r87) อยู่ในโหมด "ยังไม่ได้โทร" → เอารายที่เพิ่งบันทึกออก ไม่กลับไปผลค้นหาปกติ
+                    else fetchDataFromServer(currentPage);
                 } else {
                     crmNotify.error(saveNotifyId, 'บันทึกข้อมูลไม่สำเร็จ');
                     alert('❌ เกิดข้อผิดพลาดในการบันทึก: ' + (resData ? resData.message : 'ไม่ทราบสาเหตุ'));
@@ -6363,6 +6370,7 @@
         }
         function closeHistoryModal() {
             document.getElementById('history-modal-overlay').classList.remove('show');
+            if (typeof _unfollowedMode !== 'undefined' && _unfollowedMode) unfollowedPruneFollowed_(); // (r87)
         }
         function renderHistoryTimeline() {
             const container = document.getElementById('history-timeline-list');
@@ -6513,12 +6521,31 @@
                 && !confirm('เงื่อนไขในช่องกรองถูกเปลี่ยนหลังค้นหาครั้งล่าสุด\n\nจะพิมพ์ตามผลค้นหาครั้งล่าสุด (ที่เห็นในตาราง) — ถ้าต้องการเงื่อนไขใหม่ ให้กด "ยกเลิก" แล้วกด 🚀 ค้นหาข้อมูล ก่อน')) {
                 return;
             }
-            const total = Number(lastSearchSnapshot_.total) || 0;
             _callListRunning = true;
             const btn = document.getElementById('btn-print-call-list');
             const btnHtml = btn ? btn.innerHTML : '';
             if (btn) { btn.disabled = true; btn.innerHTML = '⏳ กำลังเตรียม...'; }
             try {
+                const built = await buildUnfollowedList_(btn);
+                if (!built) return;
+                let rows = built.rows;
+                const fullCount = rows.length;
+                if (fullCount > CALL_LIST_MAX && !confirm(`รายชื่อที่ต้องโทรมี ${fullCount.toLocaleString()} ราย — พิมพ์ได้ครั้งละไม่เกิน ${CALL_LIST_MAX} ราย\n\nกด "ตกลง" เพื่อพิมพ์ ${CALL_LIST_MAX} รายแรก หรือ "ยกเลิก" แล้วกรองให้แคบลง`)) return;
+                rows = rows.slice(0, CALL_LIST_MAX);
+                callListRender_(rows, built.f, fullCount, built.stats);
+            } catch (err) {
+                alert('❌ เตรียมรายชื่อไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
+            } finally {
+                _callListRunning = false;
+                if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; }
+            }
+        }
+        // (r85/r87) รายชื่อ "ยังไม่ได้โทร" จากผลค้นหาล่าสุด — ใช้ทั้งปุ่มพิมพ์รายชื่อโทร และปุ่ม 📵 ยังไม่ได้โทร
+        //   1) ผลค้นหาทุกหน้า (สูงสุด 800)  2) กรองวันที่บันทึก → รวมรายที่ "ติดตามล่าสุด" อยู่ในช่วงเดียวกัน (ลูกค้าเดิมส่งซ้ำ)
+        //   3) ตัดรายที่เซลล์บันทึกติดตามแล้วตั้งแต่วันเริ่มของช่วง  คืน null ถ้าไม่มีรายชื่อ (แจ้งเตือนให้แล้ว)
+        async function buildUnfollowedList_(btn) {
+            const total = Number(lastSearchSnapshot_.total) || 0;
+            {
                 const f = lastSearchSnapshot_.filters || {};
                 const FETCH_CAP = 800;
                 let rows;
@@ -6554,17 +6581,74 @@
                     rows = rows.filter(x => !(Array.isArray(x.followUpLog) ? x.followUpLog : []).some(e => e && !e.initial && !isSys(e.by) && entryDay(e) >= since));
                     removedFollowed = before - rows.length;
                 }
-                if (!rows.length) { alert(removedFollowed ? `ทุกรายในรายการนี้เซลล์ติดตามแล้ว (${removedFollowed.toLocaleString()} ราย) — ไม่มีรายชื่อที่ต้องโทร` : 'ไม่มีรายชื่อให้พิมพ์'); return; }
-                const fullCount = rows.length;
-                if (fullCount > CALL_LIST_MAX && !confirm(`รายชื่อที่ต้องโทรมี ${fullCount.toLocaleString()} ราย — พิมพ์ได้ครั้งละไม่เกิน ${CALL_LIST_MAX} ราย\n\nกด "ตกลง" เพื่อพิมพ์ ${CALL_LIST_MAX} รายแรก หรือ "ยกเลิก" แล้วกรองให้แคบลง`)) return;
-                rows = rows.slice(0, CALL_LIST_MAX);
-                callListRender_(rows, f, fullCount, { addedRepeat, removedFollowed, since });
-            } catch (err) {
-                alert('❌ เตรียมรายชื่อไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
-            } finally {
-                _callListRunning = false;
-                if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; }
+                if (!rows.length) { alert(removedFollowed ? `ทุกรายในรายการนี้เซลล์ติดตามแล้ว (${removedFollowed.toLocaleString()} ราย) — ไม่มีรายชื่อที่ต้องโทร` : 'ไม่มีรายชื่อ'); return null; }
+                return { rows, f, stats: { addedRepeat, removedFollowed, since } };
             }
+        }
+        /* ---------- (r87) 📵 ยังไม่ได้โทร: แสดงรายชื่อที่ยังไม่มีการติดตาม ในตารางหลัก ----------
+           ใช้ตัวกรองวันที่ของผลค้นหาล่าสุด · ทุกแถวยังกด ✏️ แก้ไข / ติดตาม / ประวัติได้เหมือนเดิม
+           บันทึกผ่านฟอร์มแก้ไขแล้ว → รายนั้นหายจากรายการทันที · กด "กลับไปผลค้นหาปกติ" หรือค้นหาใหม่ = ออกจากโหมด */
+        let _unfollowedMode = false, _unfollowedBusy = false, _unfollowedStats = null;
+        async function showUnfollowedList() {
+            if (_unfollowedBusy) return;
+            if (!lastSearchSnapshot_ || !lastSearchSnapshot_.filters) { alert('ตั้งตัวกรอง "วันที่บันทึก" แล้วกด 🚀 ค้นหาข้อมูล ก่อน'); return; }
+            const f = lastSearchSnapshot_.filters;
+            if (!f.startDate && !f.endDate && !f.followupStartDate && !f.followupEndDate) {
+                alert('เลือก "วันที่บันทึก" (เช่น เมื่อวาน–วันนี้) แล้วกด 🚀 ค้นหาข้อมูล ก่อน\n\nระบบจะใช้ช่วงวันที่นี้ดูว่ารายไหนยังไม่มีเซลล์บันทึกติดตาม');
+                return;
+            }
+            if (JSON.stringify(buildSearchFilters_()) !== JSON.stringify(f)
+                && !confirm('เงื่อนไขในช่องกรองถูกเปลี่ยนหลังค้นหาครั้งล่าสุด\n\nจะใช้เงื่อนไขของผลค้นหาครั้งล่าสุด — ถ้าต้องการเงื่อนไขใหม่ ให้กด "ยกเลิก" แล้วกด 🚀 ค้นหาข้อมูล ก่อน')) return;
+            _unfollowedBusy = true;
+            const btn = document.getElementById('btn-show-unfollowed');
+            const btnHtml = btn.innerHTML;
+            btn.disabled = true; btn.innerHTML = '⏳ กำลังตรวจ...';
+            try {
+                const built = await buildUnfollowedList_(btn);
+                if (!built) return;
+                _unfollowedMode = true;
+                _unfollowedStats = built;
+                currentRenderedData = built.rows;
+                renderTableRows(currentRenderedData);
+                enrichRowsWithLiveAudit_(currentRenderedData, () => { if (_unfollowedMode) renderTableRows(currentRenderedData); });
+                unfollowedUpdateBanner_();
+                document.getElementById('btn-prev-page').disabled = true;
+                document.getElementById('btn-next-page').disabled = true;
+            } catch (err) {
+                alert('❌ ตรวจรายชื่อไม่สำเร็จ: ' + (err && err.message ? err.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'));
+            } finally {
+                _unfollowedBusy = false; btn.disabled = false; btn.innerHTML = btnHtml;
+            }
+        }
+        function unfollowedUpdateBanner_() {
+            const b = _unfollowedStats || {}, st = b.stats || {};
+            const n = currentRenderedData.length;
+            document.getElementById('unfollowed-banner-text').innerHTML =
+                `📵 <b>ยังไม่ได้โทร ${n.toLocaleString()} ราย</b> · ${escapeHtml(callListFilterText_(b.f))}` +
+                (st.removedFollowed ? ` · ซ่อน ${st.removedFollowed.toLocaleString()} รายที่เซลล์ติดตามแล้ว` : '') +
+                (st.addedRepeat ? ' · รวมลูกค้าเดิมที่ส่งข้อมูลซ้ำในช่วงนี้' : '') +
+                ' <span style="color:#64748b;">(ข้อมูลตามหลังการบันทึกจริง ~15 นาที)</span>';
+            document.getElementById('unfollowed-banner').style.display = 'flex';
+            document.getElementById('page-info').innerText = `แสดงทั้งหมด ${n.toLocaleString()} ราย`;
+            document.getElementById('stat-display').innerText = n.toLocaleString();
+        }
+        function unfollowedDropRow_(rid) {
+            if (rid) currentRenderedData = currentRenderedData.filter(x => String(x.sheetRowIndex) !== String(rid) && String(x.raw_key) !== String(rid));
+            renderTableRows(currentRenderedData);
+            unfollowedUpdateBanner_();
+        }
+        // ปิดหน้าประวัติแล้ว: รายที่เพิ่งบันทึกติดตาม (followUpLog ในเครื่องอัปเดตแล้ว) → เอาออกจากรายการ "ยังไม่ได้โทร"
+        function unfollowedPruneFollowed_() {
+            const since = (_unfollowedStats && _unfollowedStats.stats && _unfollowedStats.stats.since) || '';
+            if (!since) return;
+            const isSys = by => { by = String(by || '').trim(); return !by || (/manychat/i.test(by) && !/live chat/i.test(by)) || /^ระบบ/.test(by); };
+            const before = currentRenderedData.length;
+            currentRenderedData = currentRenderedData.filter(x => !(Array.isArray(x.followUpLog) ? x.followUpLog : [])
+                .some(e => e && !e.initial && !isSys(e.by) && String(e.date || '').slice(0, 10) >= since));
+            if (currentRenderedData.length !== before) { renderTableRows(currentRenderedData); unfollowedUpdateBanner_(); }
+        }
+        function exitUnfollowedMode_() {
+            fetchDataFromServer(currentPage || 1);
         }
         function callListFilterText_(f) {
             f = f || {};
