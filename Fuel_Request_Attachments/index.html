@@ -928,6 +928,25 @@ body.booting { overflow: hidden; }
         </div>
         <div id="mEmpty" class="hidden text-center text-slate-400 py-10">ไม่พบสมาชิก</div>
       </div>
+
+      <!-- จัดการสาขา (admin) -->
+      <div class="card !p-0 overflow-hidden mt-6 role-admin hidden" id="branchCard">
+        <div class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-slate-100">
+          <div>
+            <h3 class="card-title !mb-0">จัดการสาขา <span class="text-xs text-slate-400 font-normal" id="bCount"></span></h3>
+            <p class="text-xs text-slate-500 mt-1">ข้อมูลเก็บในชีต <b>Branches</b> · แก้ชื่อสาขาแล้ว ระบบเปลี่ยนชื่อในคำขอเดิมและสมาชิกให้อัตโนมัติ</p>
+          </div>
+          <button type="button" id="bAdd" class="btn-primary !min-w-0 sm:ml-auto">+ เพิ่มสาขา</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm" id="bTableWrap">
+            <thead class="thead text-left"><tr>
+              <th class="th">รหัสสาขา</th><th class="th">ชื่อสาขา</th><th class="th text-right">สมาชิก</th><th class="th text-right">คำขอ</th><th class="th text-right">จัดการ</th>
+            </tr></thead>
+            <tbody id="bTable" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ═════════════ TAB 2 : DASHBOARD ═════════════ -->
@@ -1176,7 +1195,7 @@ const CONFIG = {
   WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbyCnQvpxJijuadTsUp0JgGSmCZqjEQgr0BbUTeM-cCs6W96Gws-vzZ4A19fSRxi3_Zz/exec', // เช่น 'https://script.google.com/macros/s/AKfycb..../exec'
 
   // ค่าเริ่มต้น (ระบบจะใช้รายการจากชีต "Config" แทนหากมี — แก้ไขที่ชีตได้เลยไม่ต้องแก้โค้ด)
-  BRANCHES: ['สำนักงานใหญ่อุบลราชธานี', 'เดชอุดม', 'ขุขันธ์', 'เบญจลักษ์', 'ศรีสะเกษ', 'ตระการพืชผล', 'ศรีเมืองใหม่', 'กุฉินารายณ์', 'อำนาจเจริญ'],
+  BRANCHES: ['สำนักงานใหญ่', 'ขุขันธุ์', 'เบญจลักษ์', 'ศรีสะเกษ', 'ศรีเมืองใหม่', 'ตระการพืชผล', 'เดชอุดม', 'ริมมูล', 'แจ้งสนิท', 'ออฟฟิศเชียงราก (โรบอท)', 'อำนาจเจริญ', 'กุฉินารายณ์'],   // ใช้รายการจากชีต Branches แทน (admin แก้ได้ในเมนู สมาชิก)
   PLATES: ['ผธ9412อบ', 'ผน1056อบ', 'ผบ4158อบ', 'ผบ122อบ', 'ผค7701อบ', 'ผพ2961อบ', 'ผบ5053อบ', 'ผบ2961อบ', 'ผบ2960อบ', 'ผน3524อบ', 'บว5797อบ', 'ผธ8867อบ', 'บธ5829อบ', '81-4331 (รถหกล้อ)', '82-7430 (รถหกล้อ)', '83-9399 (รถหกล้อ)', '84-3992 (รถหกล้อ)'],
   OTHER_PLATE: 'อื่นๆ',
   FUEL_TYPES: ['ดีเซล', 'แก๊สโซฮอล์'],             // ระบบจะใช้รายการจากชีต Config (คอลัมน์ FuelTypes) แทนหากมี
@@ -1336,7 +1355,13 @@ function closeModal() { $('#modal').classList.add('hidden'); document.body.style
 /* ═════════════════════ Auth ═════════════════════ */
 const auth = {
   get token() { return store.get('rst_token') || ''; },
-  get user() { try { return JSON.parse(store.get('rst_user') || 'null'); } catch { return null; } },
+  /** ข้อมูลผู้ใช้ในเครื่องเสีย/ไม่ครบ → ถือว่ายังไม่ล็อกอิน (ไม่ให้หน้าโหลดค้าง) */
+  get user() {
+    try {
+      const u = JSON.parse(store.get('rst_user') || 'null');
+      return u && u.username && ROLE_LABEL[u.role] && Array.isArray(u.branches) ? u : null;
+    } catch { return null; }
+  },
   set(token, user) { store.set('rst_token', token); store.set('rst_user', JSON.stringify(user)); },
   clear() { try { localStorage.removeItem('rst_token'); localStorage.removeItem('rst_user'); } catch { /* ignore */ } }
 };
@@ -1352,9 +1377,11 @@ function myBranches() {
 
 /* ═════════════════════ Boot (สถานะการโหลดแอป) ═════════════════════ */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const BOOT_MSG = ['กำลังโหลดหน้าแอป...', 'กำลังตรวจสอบการเข้าสู่ระบบ...', 'กำลังโหลดข้อมูลคำขอและสาขา...', 'กำลังเตรียมเมนูและสิทธิ์...', 'กำลังเปิดหน้าแรก...'];
+const BOOT_MSG = ['กำลังโหลดหน้าแอป...', 'กำลังตรวจสอบการเข้าสู่ระบบ...', 'กำลังตรวจสอบสิทธิ์และโหลดข้อมูล...', 'กำลังเตรียมเมนูและสิทธิ์...', 'กำลังเปิดหน้าแรก...'];
 const boot = {
   active: true, cur: 0,
+  run: 0,          // เลขรอบการโหลด: กดลองใหม่/ออกจากระบบแล้ว รอบเก่าที่ยังค้างจะไม่มีผล
+  slowTimer: null,
   show(from = 0) {
     const el = $('#boot');
     el.hidden = false; el.classList.remove('boot-out');
@@ -1371,6 +1398,8 @@ const boot = {
   /** ไปขั้นถัดไป (ไม่ย้อนกลับ) */
   step(i) { if (this.active && i > this.cur) this.render(i); },
   async finish() {
+    clearTimeout(this.slowTimer);
+    $('#bootErr').hidden = true;
     $$('#bootSteps li').forEach((li) => { li.className = 'done'; });
     $('#bootBar').style.width = '100%';
     $('#bootMsg').textContent = 'พร้อมใช้งาน';
@@ -1378,6 +1407,7 @@ const boot = {
     this.hide();
   },
   hide() {
+    clearTimeout(this.slowTimer);
     if (!this.active) return;
     this.active = false;
     const el = $('#boot');
@@ -1385,7 +1415,17 @@ const boot = {
     document.body.classList.remove('booting');
     setTimeout(() => { if (!boot.active) el.hidden = true; }, 400);
   },
+  /** เซิร์ฟเวอร์ตอบช้า: ยังโหลดต่อ แต่แสดงปุ่มลองใหม่/ออกจากระบบ ไม่ให้ผู้ใช้ติดอยู่หน้านี้ */
+  watchSlow(ms = 12000) {
+    clearTimeout(this.slowTimer);
+    this.slowTimer = setTimeout(() => {
+      if (!this.active) return;
+      $('#bootErrMsg').textContent = 'เซิร์ฟเวอร์ตอบช้ากว่าปกติ กำลังพยายามต่อ — รอสักครู่ หรือกดลองใหม่';
+      $('#bootErr').hidden = false;
+    }, ms);
+  },
   fail(msg) {
+    clearTimeout(this.slowTimer);
     const li = $$('#bootSteps li')[this.cur]; if (li) li.className = 'fail';
     $('#bootNow').hidden = true;
     $('#bootErrMsg').textContent = msg;
@@ -1394,23 +1434,49 @@ const boot = {
 };
 
 /* ═════════════════════ API ═════════════════════ */
+/** เวลารอสูงสุดของคำสั่งอ่านข้อมูล/ล็อกอิน (ms) · คำสั่งบันทึกไม่ตัดเวลา เพื่อไม่ให้ผู้ใช้กดส่งซ้ำทั้งที่บันทึกไปแล้ว */
+const API_TIMEOUT = { all: 30000, login: 45000, logout: 15000, signature: 30000, listUsers: 30000, listBranches: 30000 };
+const API_RETRY = { all: 1 };   // ลองใหม่อัตโนมัติเมื่อหมดเวลา/เน็ตหลุด
+const netError = (msg) => { const e = new Error(msg); e.code = 'NET'; return e; };
+
+/** เรียก backend 1 ครั้ง พร้อมตัดเวลา → คืน JSON */
+async function callBackend(body) {
+  const ms = API_TIMEOUT[body.action] || 0;
+  const ctl = new AbortController();
+  let timer;
+  const work = (async () => {
+    if (gasRun()) return gasCall('apiPost', body);
+    let text;
+    try {
+      const res = await fetch(CONFIG.WEB_APP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: ctl.signal });
+      text = await res.text();
+    } catch { throw netError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต'); }
+    try { return JSON.parse(text); }
+    catch { throw netError('เซิร์ฟเวอร์ตอบกลับผิดปกติ กรุณาลองใหม่ (ถ้ายังเป็นอยู่ ให้ผู้ดูแลตรวจสอบการ Deploy Web App)'); }
+  })();
+  if (!ms) return work;
+  const timeout = new Promise((_, rej) => { timer = setTimeout(() => { rej(netError('เซิร์ฟเวอร์ไม่ตอบกลับภายในเวลาที่กำหนด')); ctl.abort(); }, ms); });
+  try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer); }
+}
+
 const api = {
   /** ทุกคำสั่งส่งผ่าน POST พร้อม token (Content-Type: text/plain เพื่อเลี่ยง CORS preflight) */
   async post(body) {
     body = { ...body, token: auth.token };
     let json;
-    if (gasRun()) json = await gasCall('apiPost', body);
-    else if (isDemo()) {
+    if (isDemo()) {
       try { json = { ok: true, data: await demo.post(body) }; }
       catch (e) { json = { ok: false, error: e.message, code: e.code }; }
     } else if (notConfigured()) {
       json = { ok: false, error: 'ยังไม่ได้เชื่อมต่อระบบ กรุณาติดต่อผู้ดูแลระบบ' };
     } else {
-      const res = await fetch(CONFIG.WEB_APP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
-      json = await res.json();
+      for (let left = API_RETRY[body.action] || 0; ; left--) {
+        try { json = await callBackend(body); break; }
+        catch (e) { if (e.code !== 'NET' || left <= 0 || body.token !== auth.token) throw e; }
+      }
     }
     if (!json.ok) {
-      if (json.code === 'AUTH' && body.action !== 'login') onAuthLost(json.error);
+      if (json.code === 'AUTH' && body.action !== 'login' && body.token === auth.token) onAuthLost(json.error);
       const err = new Error(json.error || 'เกิดข้อผิดพลาด'); err.code = json.code; throw err;
     }
     return json.data;
@@ -1538,7 +1604,7 @@ const demo = {
         return { ...r };
       }
       case 'fill': {
-        need('admin', 'branch');
+        need('admin', 'branch', 'reviewer');
         const r = find('อนุมัติแล้ว รอเติม');
         if (r.approvedLiters && b.liters > r.approvedLiters + 0.5) this.fail(`เติมเกินจำนวนที่อนุมัติ (${r.approvedLiters} ลิตร)`);
         if (!b.receipt) this.fail('กรุณาแนบรูปบิลน้ำมัน');
@@ -1652,11 +1718,14 @@ function applyConfig(cfg) {
   const branches = cfg?.branches?.length ? cfg.branches : CONFIG.BRANCHES;
   const plates = cfg?.plates?.length ? cfg.plates : CONFIG.PLATES;
   state.branches = branches;
+  if (cfg?.branchList?.length) state.branchList = cfg.branchList;
   if (cfg) state.cfg = cfg;
   renderFuelChips(cfg?.fuelTypes?.length ? cfg.fuelTypes : CONFIG.FUEL_TYPES);
   const mine = myBranches();
   const visible = mine ? branches.filter((b) => mine.includes(b)) : branches;
   fillSelect($('#branch'), visible);
+  const codeOf = Object.fromEntries((state.branchList || []).map((b) => [b.name, b.code]));
+  [...$('#branch').options].forEach((o) => { if (o.value && codeOf[o.value]) o.textContent = `${codeOf[o.value]} · ${o.value}`; });
   fillSelect($('#licensePlate'), [...plates, CONFIG.OTHER_PLATE]);
   fillSelect($('#dashBranch'), visible);
   fillSelect($('#hBranch'), visible);
@@ -2077,7 +2146,7 @@ function drawLine(id, labels, values) {
 /* ═════════════════════ APPROVAL (2 ขั้น) ═════════════════════ */
 const canReview = () => isRole('admin', 'reviewer');
 const canFinal = () => isRole('admin', 'approver');
-const canFill = () => isRole('admin', 'branch');
+const canFill = () => isRole('admin', 'branch', 'reviewer');
 const inScope = (r) => { const s = myBranches(); return !s || s.includes(r.branch); };
 
 function stageRecords(stage) {
@@ -2449,23 +2518,84 @@ async function saveDocImage() {
   }
 }
 
-/* ---- ตรวจข้อมูลใหม่อัตโนมัติ (ผู้ดูแลอนุมัติ 1 / admin) ---- */
+/* ---- แจ้งผู้ขอ (ในระบบ) เมื่อคำขอของตัวเองได้รับอนุมัติครบ หรือไม่อนุมัติ ----
+ * เด้งหน้าต่างแจ้งผลตอนเข้าระบบ และทุกครั้งที่ระบบตรวจข้อมูลใหม่ (ทุก 1 นาที) · จำว่าแจ้งแล้วไว้ในเครื่อง */
+const myNoticeKey = () => 'rst_mynotice_' + (auth.user?.username || '');
+const decidedAt = (r) => statusOf(r) === ST.NO ? (r.approvedAt || r.reviewedAt || '') : (r.approvedAt || '');
+function myDecided() {
+  const me = auth.user?.username;
+  return state.records.filter((r) => me && r.createdBy === me && ([ST.OK, ST.DONE, ST.NO].includes(statusOf(r))) && decidedAt(r));
+}
+function getMyNoticeSeen() {
+  let s = null;
+  try { s = JSON.parse(store.get(myNoticeKey()) || 'null'); } catch { s = null; }
+  if (!s || typeof s.since !== 'string' || !Array.isArray(s.refs)) {
+    s = { since: todayISO() + ' 00:00', refs: [] };   // ใช้ครั้งแรก: แจ้งเฉพาะผลที่ออกวันนี้
+    store.set(myNoticeKey(), JSON.stringify(s));
+  }
+  return s;
+}
+function myNewNotices() {
+  const seen = getMyNoticeSeen();
+  return myDecided().filter((r) => decidedAt(r) > seen.since && !seen.refs.includes(r.refId + '|' + statusOf(r)))
+    .sort((a, b) => decidedAt(b).localeCompare(decidedAt(a)));
+}
+function markMyNoticesSeen(list) {
+  const s = getMyNoticeSeen();
+  list.forEach((r) => { const k = r.refId + '|' + statusOf(r); if (!s.refs.includes(k)) s.refs.push(k); });
+  s.refs = s.refs.slice(-400);
+  store.set(myNoticeKey(), JSON.stringify(s));
+}
+function checkMyNotices() {
+  const list = myNewNotices();
+  if (!list.length) return;
+  markMyNoticesSeen(list);
+  const nOk = list.filter((r) => statusOf(r) !== ST.NO).length, nNo = list.length - nOk;
+  if (!$('#modal').classList.contains('hidden') || !$('#printView').hidden) {   // มีหน้าต่างอื่นเปิดอยู่ → แจ้งสั้นๆ
+    toast(`🔔 คำขอของคุณ: อนุมัติแล้ว ${nOk} รายการ${nNo ? ` · ไม่อนุมัติ ${nNo} รายการ` : ''} — ดูที่เมนูติดตาม`, nNo && !nOk ? 'info' : 'success', 8000);
+    return;
+  }
+  openModal('🔔 แจ้งผลคำขอเติมน้ำมันของคุณ', `
+    <div class="grid gap-3">${list.slice(0, 8).map((r) => {
+      const no = statusOf(r) === ST.NO;
+      return `<div class="rounded-xl border p-3 ${no ? 'border-red-200 bg-red-50' : 'border-emerald-200 bg-emerald-50'}">
+        <div class="flex flex-wrap justify-between items-start gap-2"><span class="ref">${esc(r.refId)}</span>${statusPill(r)}</div>
+        <div class="font-semibold mt-1">${esc(r.vehicle)} · ${esc(r.fuelType || '-')} · ${esc(r.branch)}</div>
+        <div class="text-sm text-slate-600">เข้าเติม ${thDate(r.requestDate)}${no ? '' : ` · อนุมัติให้เติมไม่เกิน <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b>`}</div>
+        ${no ? `<div class="text-sm text-red-700 mt-1">เหตุผล: ${esc(r.approvalNote || r.reviewNote || '-')}</div>`
+             : `<div class="text-xs text-slate-500 mt-1">อนุมัติโดย ${esc(r.approverName)} · ${esc(r.approvedAt)}</div>
+                <div class="mt-2"><button type="button" class="icon-btn" data-nslip="${esc(r.refId)}">📄 เปิดใบอนุมัติ</button></div>`}
+      </div>`; }).join('')}</div>
+    ${list.length > 8 ? `<p class="text-xs text-slate-500 mt-2">และอีก ${list.length - 8} รายการ</p>` : ''}
+    <div class="flex justify-end gap-3 mt-5">
+      ${$('.tab-btn[data-tab="track"]:not(.hidden)') ? '<button type="button" class="btn-ghost" id="nTrack">ไปหน้าติดตาม</button>' : ''}
+      <button type="button" class="btn-primary !min-w-0" data-close>รับทราบ</button>
+    </div>`);
+  $$('#modalBody [data-nslip]').forEach((b) => b.addEventListener('click', () => { closeModal(); printSlip(b.dataset.nslip, { view: true }); }));
+  $('#nTrack')?.addEventListener('click', () => { closeModal(); showTab('track'); });
+}
+
+/* ---- ตรวจข้อมูลใหม่อัตโนมัติทุก 1 นาที (ทุกบทบาท) ---- */
 function startAutoRefresh() {
   clearInterval(state.autoTimer);
-  if (!canSeeApproved()) return;
+  if (!auth.token) return;
   state.autoTimer = setInterval(autoRefreshTick, 60 * 1000);
 }
 async function autoRefreshTick() {
-  if (!auth.token || !canSeeApproved()) { clearInterval(state.autoTimer); return; }
+  if (!auth.token) { clearInterval(state.autoTimer); return; }
   if (document.visibilityState === 'hidden' || state.loading) return;
-  const before = newApprovedCount();
+  const seeAppr = canSeeApproved();
+  const before = seeAppr ? newApprovedCount() : 0;
   await loadData(true);
   if (!state.loaded) return;
-  const after = newApprovedCount();
+  const after = seeAppr ? newApprovedCount() : 0;
   const active = $('.tab-btn.active')?.dataset.tab;
+  const idle = $('#modal').classList.contains('hidden');
   if (active === 'approved') renderApproved();
-  if (active === 'approve' && $('#modal').classList.contains('hidden')) renderApprove();
+  if (active === 'approve' && idle) renderApprove();
+  if (active === 'track' && idle) renderTrack();
   if (after > before) toast(`📄 มีใบอนุมัติใหม่ ${after - before} รายการ (ผู้อนุมัติสูงสุดเซ็นแล้ว)`, 'success', 6000);
+  checkMyNotices();
 }
 
 /* ═════════════════════ TRACK & FILL (สาขา) ═════════════════════ */
@@ -2796,7 +2926,7 @@ async function onLogin(e) {
     const res = await api.post({ action: 'login', username, password });
     auth.set(res.token, res.user);
     $('#loginPass').value = '';
-    const ok = await enterApp({ fromLogin: true });
+    const ok = await enterApp();
     if (ok) {
       toast(`ยินดีต้อนรับ ${res.user.fullName}`, 'success', 2500);
       if (res.user.mustChangePassword) openChangePassword(true);
@@ -2809,7 +2939,8 @@ async function onLogin(e) {
 }
 
 async function logout() {
-  try { await api.post({ action: 'logout' }); } catch { /* ignore */ }
+  api.post({ action: 'logout' }).catch(() => { /* ignore */ });   // ไม่รอเซิร์ฟเวอร์ ออกจากระบบในเครื่องทันที
+  boot.run++;
   auth.clear();
   state.loaded = false; state.records = []; state.selected.clear(); state.sigCache = {}; state.loadSeq++; state.loading = null;
   clearInterval(state.autoTimer); state.approvedFilter = null;
@@ -2827,7 +2958,7 @@ function applyUser() {
   $('#dropName').textContent = `${u.fullName} (${u.username})`;
   $('#dropInfo').textContent = `${ROLE_LABEL[u.role]} · ${u.branches.length ? u.branches.join(', ') : 'ทุกสาขา'}`;
   $$('.role-approve').forEach((el) => el.classList.toggle('hidden', !isRole('admin', 'reviewer', 'approver')));
-  $$('.role-track').forEach((el) => el.classList.toggle('hidden', !isRole('admin', 'branch')));
+  $$('.role-track').forEach((el) => el.classList.toggle('hidden', !canFill()));
   $$('.role-approved').forEach((el) => el.classList.toggle('hidden', !canSeeApproved()));
   syncReqSigLast();
   $$('.role-admin').forEach((el) => el.classList.toggle('hidden', !isRole('admin')));
@@ -2835,22 +2966,33 @@ function applyUser() {
   if (!$('#recorderName').value) $('#recorderName').value = u.fullName;
 }
 
-/** เข้าแอป พร้อมแสดงสถานะการโหลดทีละขั้น (fromLogin = เพิ่งล็อกอิน ข้ามขั้นตรวจสอบ) */
-async function enterApp(opts = {}) {
-  boot.show(opts.fromLogin ? 2 : 1);
+/** เข้าแอป พร้อมแสดงสถานะการโหลดทีละขั้น · error ใดๆ ระหว่างทางจะแสดงปุ่มลองใหม่ ไม่ค้าง */
+async function enterApp() {
+  const run = ++boot.run;
+  try { return await runBoot(run); }
+  catch (err) {
+    console.error(err);
+    if (run === boot.run) boot.fail('เปิดแอปไม่สำเร็จ: ' + err.message);
+    return false;
+  }
+}
+
+async function runBoot(run) {
+  boot.show(2);          // มี session ในเครื่องแล้ว → โหลดข้อมูลเลย (คำสั่ง all ตรวจ session ให้ในตัว)
+  boot.watchSlow();
   document.body.classList.remove('logged-out');
   $('#loginScreen').classList.add('hidden');
   applyUser();
   applyConfig({ branches: state.branches.length ? state.branches : CONFIG.BRANCHES, plates: null });
   $('#recorderName').value = store.get('rst_recorder_' + auth.user.username) || auth.user.fullName;
 
-  // ขั้น 2 ตรวจ session และขั้น 3 โหลดข้อมูล ทำพร้อมกัน (ไม่เพิ่มเวลารอ)
-  const meP = opts.fromLogin ? Promise.resolve() : api.post({ action: 'me' }).then((me) => { auth.set(auth.token, me); boot.step(2); });
-  const dataP = loadData(true);
-  try { await meP; }
-  catch (err) { if (err.code === 'AUTH') { boot.hide(); return false; } }   // session หมดอายุ → หน้าเข้าสู่ระบบ
-  await dataP;
-  if (!auth.token) { boot.hide(); return false; }
+  await loadData(true);
+  if (run !== boot.run) return false;      // ผู้ใช้กดลองใหม่/ออกจากระบบไปแล้ว
+  if (!auth.token) {                       // session หมดอายุ → หน้าเข้าสู่ระบบ
+    boot.hide();
+    if (!document.body.classList.contains('logged-out')) showLogin();
+    return false;
+  }
   if (!state.loaded) {
     boot.step(2);
     boot.fail('โหลดข้อมูลไม่สำเร็จ: ' + (state.loadError?.message || 'กรุณาตรวจสอบอินเทอร์เน็ต'));
@@ -2868,6 +3010,7 @@ async function enterApp(opts = {}) {
   showTab(['approve', 'track', 'approved'].includes(initial) ? initial : roleHome);
   startAutoRefresh();
   await boot.finish();
+  setTimeout(checkMyNotices, 400);
   return true;
 }
 
@@ -2906,8 +3049,99 @@ function rolePill(role) { return `<span class="role-pill role-${role}-pill">${es
 async function loadUsers() {
   if (!canAddMembers()) return;
   $('#mTable').innerHTML = '<tr><td class="td text-slate-400" colspan="7">กำลังโหลด...</td></tr>';
+  if (isRole('admin')) loadBranches();
   try { state.users = await api.post({ action: 'listUsers' }); renderMembers(); }
-  catch (err) { toast(err.message, 'error'); }
+  catch (err) { tableError('#mTable', 7, err, loadUsers); }
+}
+
+/** โหลดตารางไม่สำเร็จ → แสดงสาเหตุในตาราง + ปุ่มลองใหม่ (ไม่ค้างที่ "กำลังโหลด...") */
+function tableError(sel, cols, err, retry) {
+  const old = /^Unknown action/.test(err.message);
+  const msg = old ? 'Web App (Code.gs) ที่ Deploy อยู่เป็นเวอร์ชันเก่า ยังไม่รองรับส่วนนี้ — ผู้ดูแลต้องอัปเดต Code.gs แล้ว Deploy เวอร์ชันใหม่' : 'โหลดไม่สำเร็จ: ' + err.message;
+  $(sel).innerHTML = `<tr><td class="td text-red-700" colspan="${cols}">${esc(msg)} <button type="button" class="btn-icon" data-retry>ลองใหม่</button></td></tr>`;
+  $(`${sel} [data-retry]`).addEventListener('click', retry);
+}
+
+/* ═════════════════════ BRANCHES (admin) ═════════════════════ */
+async function loadBranches() {
+  if (!isRole('admin')) return;
+  $('#bTable').innerHTML = '<tr><td class="td text-slate-400" colspan="5">กำลังโหลด...</td></tr>';
+  try { state.branchAdmin = await api.post({ action: 'listBranches' }); renderBranches(); }
+  catch (err) { tableError('#bTable', 5, err, loadBranches); }
+}
+
+function renderBranches() {
+  const list = state.branchAdmin || [];
+  $('#bCount').textContent = `(${nf.format(list.length)} สาขา)`;
+  $('#bTable').innerHTML = list.length ? list.map((b) => `
+    <tr>
+      <td class="td font-mono font-semibold whitespace-nowrap">${esc(b.code)}</td>
+      <td class="td">${esc(b.name)}</td>
+      <td class="td text-right tabular-nums">${nf.format(b.users)}</td>
+      <td class="td text-right tabular-nums">${nf.format(b.records)}</td>
+      <td class="td text-right whitespace-nowrap">
+        <button type="button" class="btn-icon" data-bedit="${esc(b.code)}">แก้ไข</button>
+        <button type="button" class="btn-icon danger" data-bdel="${esc(b.code)}">ลบ</button>
+      </td>
+    </tr>`).join('') : '<tr><td class="td text-slate-400" colspan="5">ยังไม่มีสาขา</td></tr>';
+}
+
+/** หลังเพิ่ม/แก้ไข/ลบสาขา: โหลดข้อมูลใหม่ให้ dropdown สาขาและสมาชิกตรงกัน */
+async function afterBranchChange(list, msg) {
+  state.branchAdmin = list; renderBranches();
+  toast(msg);
+  await loadData(true);
+  try { state.users = await api.post({ action: 'listUsers' }); renderMembers(); } catch { /* ignore */ }
+}
+
+function openBranchForm(code) {
+  const b = code ? (state.branchAdmin || []).find((x) => x.code === code) : null;
+  const isNew = !b;
+  openModal(isNew ? 'เพิ่มสาขา' : `แก้ไขสาขา: ${b.code}`, `
+    <form id="branchForm" class="grid gap-4" novalidate autocomplete="off">
+      <div class="grid sm:grid-cols-3 gap-4">
+        <label class="field"><span class="label req">รหัสสาขา</span>
+          <input type="text" name="code" class="input font-mono uppercase" value="${esc(b?.code || '')}" placeholder="เช่น BR12" autocapitalize="characters" spellcheck="false" />
+          <span class="text-[11px] text-slate-400">A-Z, 0-9, _ -</span></label>
+        <label class="field sm:col-span-2"><span class="label req">ชื่อสาขา</span>
+          <input type="text" name="name" class="input" value="${esc(b?.name || '')}" placeholder="เช่น วารินชำราบ" /></label>
+      </div>
+      ${!isNew && (b.users || b.records) ? `<p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">ถ้าเปลี่ยนชื่อ ระบบจะเปลี่ยนชื่อสาขาในคำขอเดิม ${nf.format(b.records)} รายการ และสมาชิก ${nf.format(b.users)} คนให้อัตโนมัติ</p>` : ''}
+      <div class="flex justify-end gap-3">
+        <button type="button" class="btn-ghost" data-close>ยกเลิก</button>
+        <button type="submit" class="btn-primary !min-w-0">${isNew ? '+ เพิ่มสาขา' : 'บันทึกการแก้ไข'}</button>
+      </div>
+    </form>`);
+  const f = $('#branchForm');
+  f.code.addEventListener('input', () => { f.code.value = f.code.value.toUpperCase(); });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const branch = { isNew, originalCode: b?.code || '', code: f.code.value.trim().toUpperCase(), name: f.name.value.trim() };
+    if (!/^[A-Z0-9_-]{1,20}$/.test(branch.code)) { setError(f.code, 'รหัสใช้ได้เฉพาะ A-Z, 0-9, _ -'); return; }
+    if (!branch.name) { setError(f.name, 'กรุณากรอกชื่อสาขา'); return; }
+    const btn = e.submitter; btn.disabled = true;
+    try {
+      const list = await api.post({ action: 'saveBranch', branch });
+      closeModal();
+      await afterBranchChange(list, isNew ? `เพิ่มสาขา ${branch.name} แล้ว` : `บันทึกสาขา ${branch.name} แล้ว`);
+    } catch (err) { toast(err.message, 'error', 6000); btn.disabled = false; }
+  });
+}
+
+function confirmDeleteBranch(code) {
+  const b = (state.branchAdmin || []).find((x) => x.code === code); if (!b) return;
+  openModal('ลบสาขา', `
+    <p>ต้องการลบสาขา <b>${esc(b.name)}</b> (<span class="font-mono">${esc(b.code)}</span>) ใช่ไหม?</p>
+    <p class="text-sm text-slate-500 mt-2">${b.users ? `<b class="text-red-700">ยังมีสมาชิก ${nf.format(b.users)} คนอยู่ในสาขานี้</b> — ต้องแก้ไขสาขาของสมาชิกก่อนจึงจะลบได้` : 'สาขาจะหายจากตัวเลือกในแบบฟอร์ม'}${b.records ? ` · คำขอเดิม ${nf.format(b.records)} รายการยังอยู่ในประวัติ` : ''}</p>
+    <div class="flex justify-end gap-3 mt-5">
+      <button type="button" class="btn-ghost" data-close>ยกเลิก</button>
+      <button type="button" id="bDelOk" class="btn-danger">ลบสาขา</button>
+    </div>`);
+  $('#bDelOk').addEventListener('click', async (e) => {
+    const btn = e.currentTarget; btn.disabled = true;
+    try { const list = await api.post({ action: 'deleteBranch', code }); closeModal(); await afterBranchChange(list, `ลบสาขา ${b.name} แล้ว`); }
+    catch (err) { toast(err.message, 'error', 6000); btn.disabled = false; }
+  });
 }
 
 function renderMembers() {
@@ -3317,6 +3551,11 @@ function init() {
   $('#mTable').addEventListener('click', (e) => {
     const ed = e.target.closest('[data-medit]'); if (ed) openMemberForm(ed.dataset.medit);
     const del = e.target.closest('[data-mdel]'); if (del) confirmDeleteMember(del.dataset.mdel);
+  });
+  $('#bAdd').addEventListener('click', () => openBranchForm(null));
+  $('#bTable').addEventListener('click', (e) => {
+    const ed = e.target.closest('[data-bedit]'); if (ed) openBranchForm(ed.dataset.bedit);
+    const del = e.target.closest('[data-bdel]'); if (del) confirmDeleteBranch(del.dataset.bdel);
   });
 
   // Approval
