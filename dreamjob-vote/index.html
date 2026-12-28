@@ -174,12 +174,12 @@ dialog h2{font-size:22px;margin-bottom:8px}dialog .pin{margin-top:16px}dialog .p
 // ฐานข้อมูลจำลองในเบราว์เซอร์ ใช้เมื่อ apiUrl ด้านบนยังว่าง
 // มีกติกาเดียวกับ apps-script/Code.gs แต่ไม่ได้ป้องกันข้อมูลจริง
 window.demoApi = (() => {
-  const KEY = "dreamjob-demo-db2";
+  const KEY = "dreamjob-demo-db3";
   const fresh = () => ({
     mode: "demo", round: 1, confirmed: {}, scores: {}, tokens: {}, history: [], next: 8, year: 2569,
     pins: { judge1: "111111", judge2: "222222", judge3: "333333", nam: "444444", oui: "555555", sysadmin: "666666" },
     title: 'แบบฟอร์มให้คะแนนประกวด "อาชีพในฝัน"', detail: "งานปีใหม่ RST GROUP วันที่ 30 ธันวาคม 2569",
-    criteria: ["ชื่อทีม", "ท่าประจำทีม", "พรีเซนอาชีพ", "ภาพรวมทีม"].map(name => ({ name, max: 10 })),
+    criteria: ["ชื่อทีม", "ท่าประจำทีม", "พรีเซนอาชีพ", "การแต่งกาย", "ภาพรวมทีม"].map(name => ({ name, max: 10 })),
     users: [["judge1", "ผู้บริหาร 1", "judge"], ["judge2", "ผู้บริหาร 2", "judge"], ["judge3", "ผู้บริหาร 3", "judge"],
             ["nam", "พี่น้ำ", "admin"], ["oui", "พี่อุ๋ย", "admin"], ["sysadmin", "แอดมินระบบ", "super"]].map(([id, name, role]) => ({ id, name, role })),
     teams: ["ทีมพอกะเทิน", "ทีมตัวตึง พึ่งสิ่งศักดิ์สิทธิ์", "ทีมวิ่งไม่ไหว ใจสั่งมา", "ทีมไถนา ไม่ไถเงิน (สาขากุฉินารายณ์)",
@@ -197,14 +197,15 @@ window.demoApi = (() => {
       const u = d.users.find(x => x.id === d.tokens[a.p_token]) || fail("SESSION");
       return [].concat(role).includes(u.role) ? u : fail("FORBIDDEN");
     };
-    const info = () => ({ api: 2, year: d.year, mode: d.mode, round: d.round, title: d.title, detail: d.detail, criteria: d.criteria });
+    const vals = s => s ? d.criteria.map((_, i) => s[i] ?? null) : null, full = s => !!s && vals(s).every(v => v !== null);
+    const info = () => ({ api: 4, year: d.year, mode: d.mode, round: d.round, title: d.title, detail: d.detail, criteria: d.criteria });
     const state = u => ({ ...info(), name: u.name, confirmed: !!d.confirmed[u.id],
-      teams: d.teams.map(t => ({ ...t, scores: d.scores[u.id + ":" + t.id] || null })) });
+      teams: d.teams.map(t => ({ ...t, scores: vals(d.scores[u.id + ":" + t.id]) })) });
     const results = u => ({ ...info(), name: u.name, teams: d.teams,
       judges: d.users.filter(x => x.role === "judge").map(x => ({ id: x.id, name: x.name, confirmed: !!d.confirmed[x.id]})),
       members: d.users.map(x => ({ ...x, has_pin: !!d.pins[x.id] })),
-      progress: Object.fromEntries(d.users.filter(x => x.role === "judge").map(j => [j.id, Object.keys(d.scores).filter(k => k.split(":")[0] === j.id).length])),
-      scores: Object.entries(d.scores).map(([k, s]) => ({ judge: k.split(":")[0], team: +k.split(":")[1], scores: s })) });
+      progress: Object.fromEntries(d.users.filter(x => x.role === "judge").map(j => [j.id, Object.entries(d.scores).filter(([k, s]) => k.split(":")[0] === j.id && full(s)).length])),
+      scores: Object.entries(d.scores).map(([k, s]) => ({ judge: k.split(":")[0], team: +k.split(":")[1], scores: vals(s) })) });
     const archive = () => d.history.unshift({ id: Date.now(), saved_at: new Date().toISOString(), data: structuredClone(results({ role: "admin" })) });
     const H = {
       people: () => ({ ...info(), users: d.users }),
@@ -220,14 +221,15 @@ window.demoApi = (() => {
         const u = need("judge");
         if (a.p_round !== d.round) fail("ROUND");
         if (d.confirmed[u.id]) fail("CONFIRMED");
-        if (a.p_scores.length !== d.criteria.length || a.p_scores.some((v, i) => typeof v !== "number" || !(v >= 0 && v <= d.criteria[i].max))) fail("SCORE");
+        if (a.p_scores.length !== d.criteria.length) fail("CRITERIA");
+        if (a.p_scores.some((v, i) => typeof v !== "number" || !(v >= 0 && v <= d.criteria[i].max))) fail("SCORE");
         d.scores[u.id + ":" + a.p_team] = a.p_scores;
         return state(u);
       },
       vote_confirm() {
         const u = need("judge");
         if (a.p_round !== d.round) fail("ROUND");
-        if (d.teams.some(t => !d.scores[u.id + ":" + t.id])) fail("INCOMPLETE");
+        if (d.teams.some(t => !full(d.scores[u.id + ":" + t.id]))) fail("INCOMPLETE");
         d.confirmed[u.id] = true;
         return state(u);
       },
@@ -254,6 +256,12 @@ window.demoApi = (() => {
         if (d.pins[u.id] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
         d.history = d.history.filter(h => h.id !== a.p_id);
         return { ok: true };
+      },
+      admin_clear() {
+        const u = need(MANAGE), cleared = Object.keys(d.scores).length;
+        if (d.pins[u.id] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
+        Object.assign(d, { round: d.round + 1, scores: {}, confirmed: {} });
+        return { ok: true, cleared };
       },
       admin_new_event() {
         const u = need(MANAGE);
@@ -296,12 +304,13 @@ window.demoApi = (() => {
         return { ok: true, pin };
       },
       admin_setup() {
-        const u = need(MANAGE), c = a.p_config, ids = l => l.map(x => String(x.id)).sort().join();
+        const u = need(MANAGE), c = a.p_config;
         if (![c.title, ...[...c.criteria, ...c.teams].map(x => x.name)].every(n => n.trim())) fail("NAME");
         if (!c.criteria.length || !c.teams.length) fail("COUNT");
         if (!c.criteria.every(x => Number.isInteger(x.max) && x.max >= 1 && x.max <= 100)) fail("MAX");
-        const changed = c.criteria.map(x => x.max).join() !== d.criteria.map(x => x.max).join()
-          || ids(c.teams) !== ids(d.teams);
+        const changed = d.criteria.some((k, i) => c.criteria[i]?.max !== k.max || c.criteria[i].from !== i)
+          || d.teams.some(t => !c.teams.some(x => x.id === t.id));
+        if (!changed && (c.criteria.length > d.criteria.length || c.teams.length > d.teams.length)) d.confirmed = {};
         if (changed && d.mode === "live") fail("LIVE");
         if (changed) Object.assign(d, { scores: {}, confirmed: {}, round: d.round + 1 });
         if (c.year) d.year = c.year;
@@ -328,7 +337,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0)
 // ชื่อทีม: ให้ข้อความในวงเล็บขึ้นบรรทัดใหม่ทั้งก้อน ไม่ตัดกลางคำ
 const tname = s => esc(s).replace(/\([^()]{1,40}\)/g, '<span class="keep">$&</span>');
 const fmt = n => String(Math.round(n * 10) / 10);
+const cell = v => v == null ? "" : fmt(v);
 const sum = a => a.reduce((x, y) => x + y, 0);
+const full = s => !!s && s.every(v => v != null);  // ให้คะแนนครบทุกหัวข้อแล้ว
 const r1 = n => Math.round(n * 10) / 10;
 
 // ---------- ที่เก็บในเครื่อง (การเข้าสู่ระบบ และคะแนนที่ยังไม่ได้กดบันทึก) ----------
@@ -353,14 +364,14 @@ const ERR = {
   PUBLIC_SHEET: "ยังเริ่มงานจริงไม่ได้ เพราะใครมีลิงก์ก็เปิด Google Sheet ได้ ให้เปลี่ยนการแชร์เป็น จำกัด ก่อน",
   PIN_OWN: "บัญชีนี้ต้องเปลี่ยน PIN เอง หรือให้แอดมินระบบเปลี่ยนให้",
   YEAR: "ใส่ปี พ.ศ. เป็นตัวเลข 4 หลัก เช่น 2570",
-  LIVE: "อยู่ในงานจริง แก้ได้เฉพาะชื่อเท่านั้น", NAME: "กรอกชื่อให้ครบทุกช่อง (ไม่เกิน 80 ตัวอักษร)",
+  LIVE: "ระหว่างงานจริงทำรายการนี้ไม่ได้", CRITERIA: "มีการเพิ่มหัวข้อให้คะแนน กรุณาให้คะแนนหัวข้อใหม่ก่อนบันทึก", NAME: "กรอกชื่อให้ครบทุกช่อง (ไม่เกิน 80 ตัวอักษร)",
   COUNT: "ต้องมีอย่างน้อย 1 รายการในแต่ละหมวด หรือมีรายการมากเกินไป", MAX: "คะแนนเต็มต้องเป็นจำนวนเต็ม 1-100",
 };
 const say = e => ERR[e.message] || "เกิดข้อผิดพลาด ลองอีกครั้ง";
 // ป๊อปอัประหว่างรอ แสดงทุกครั้งที่ผู้ใช้กดแล้วต้องรอ ยกเว้นการอัปเดตเบื้องหลัง (quiet)
 const WAIT = {
   login: "กำลังเข้าสู่ระบบ", logout: "กำลังออกจากระบบ", vote_save: "กำลังบันทึกคะแนน", vote_confirm: "กำลังยืนยันผลโหวต",
-  admin_fill_demo: "กำลังเติมคะแนนตัวอย่าง", admin_reset: "กำลังล้างคะแนน", admin_new_event: "กำลังล้างข้อมูลและเตรียมปีใหม่",
+  admin_fill_demo: "กำลังเติมคะแนนตัวอย่าง", admin_reset: "กำลังล้างคะแนน", admin_clear: "กำลังล้างคะแนน", admin_new_event: "กำลังล้างข้อมูลและเตรียมปีใหม่",
   admin_unlock: "กำลังปลดล็อก", admin_setup: "กำลังบันทึกการตั้งค่า", member_save: "กำลังบันทึกสมาชิก",
   member_delete: "กำลังลบสมาชิก", member_pin: "กำลังออก PIN", history_delete: "กำลังลบผล",
 };
@@ -434,7 +445,7 @@ function ask({ title, text, ok = "ยืนยัน", pin, only }) {
     dlg.showModal();
   });
 }
-const oldApi = () => REAL && me?.role !== "judge" && (data || people) && !((data || people).api >= 2);
+const oldApi = () => REAL && me?.role !== "judge" && (data || people) && !((data || people).api >= 4);
 const modeBar = () =>
   (oldApi() ? `<div class="mode off">หลังบ้านยังเป็นเวอร์ชันเก่า ให้วาง Code.gs ใหม่ รัน install แล้ว Deploy เป็น New version</div>` : "") +
   (offline ? `<div class="mode off">ขาดการเชื่อมต่อ กำลังลองใหม่…</div>` : "") +
@@ -494,18 +505,18 @@ function viewLogin(err = "") {
 
 // ---------- กรรมการ ----------
 const dkey = id => `draft-${me.id}-${data.round}-${id}`;
-const full = () => sum(data.criteria.map(c => c.max));
+const maxTotal = () => sum(data.criteria.map(c => c.max));
 
 function viewTeams() {
-  const done = data.teams.filter(t => t.scores).length, n = data.teams.length;
+  const done = data.teams.filter(t => full(t.scores)).length, n = data.teams.length;
   app.innerHTML = head(data.name, data.title) + modeBar() + `<div class="wrap">
     <div class="lead"><h2>เลือกทีมที่จะให้คะแนน</h2><span class="num">${done}/${n} ทีม</span></div>
     <div class="bar"><i style="width:${done / n * 100}%"></i></div>
     ${data.confirmed ? `<div class="note ok"><b>ยืนยันผลเรียบร้อยแล้ว ขอบคุณครับ</b><br>กดชื่อทีมเพื่อดูคะแนนที่ท่านให้ไว้ได้</div>` : ""}
     <ul class="teams">${data.teams.map((t, i) => {
       const draft = !data.confirmed && store.get(dkey(t.id));
-      const tag = draft ? ["warn", "ยังไม่ได้บันทึก"] : t.scores ? ["ok", "โหวตแล้ว"] : ["", "ยังไม่โหวต"];
-      return `<li><button class="team ${t.scores ? "done" : ""}" data-go="team-${t.id}"><span class="no num">${i + 1}</span>
+      const tag = draft ? ["warn", "ยังไม่ได้บันทึก"] : full(t.scores) ? ["ok", "โหวตแล้ว"] : t.scores ? ["warn", "มีหัวข้อใหม่ ยังไม่ครบ"] : ["", "ยังไม่โหวต"];
+      return `<li><button class="team ${full(t.scores) ? "done" : ""}" data-go="team-${t.id}"><span class="no num">${i + 1}</span>
         <b>${tname(t.name)}</b><span class="tag ${tag[0]}">${tag[1]}</span></button></li>`; }).join("")}</ul>
     ${data.confirmed ? "" : done === n
       ? `<button class="btn" data-act="confirm">ยืนยันผลโหวตทั้งหมด</button><p class="hint">หลังยืนยันแล้วจะแก้คะแนนไม่ได้</p>`
@@ -519,8 +530,8 @@ const clean = s => s.replace(/[๐-๙]/g, c => c.charCodeAt(0) - 0xe50).replace
 function viewForm(id) {
   const i = data.teams.findIndex(t => t.id === id), t = data.teams[i], lock = data.confirmed;
   if (!t) { location.hash = ""; return viewTeams(); }
-  let vals = (!lock && store.get(dkey(id))) || (t.scores ? t.scores.map(fmt) : data.criteria.map(() => ""));
-  if (vals.length !== data.criteria.length) vals = data.criteria.map(() => "");
+  let vals = (!lock && store.get(dkey(id))) || (t.scores ? t.scores.map(cell) : []);
+  vals = data.criteria.map((_, k) => vals[k] ?? "");  // หัวข้อที่เพิ่มทีหลังเริ่มเป็นช่องว่าง
   const dis = lock ? "disabled" : "";
   app.innerHTML = head(`ทีมที่ ${i + 1}`, data.name, true) + modeBar() + `<div class="wrap">
     <h2 style="font-size:26px;margin-bottom:4px">${tname(t.name)}</h2>
@@ -532,7 +543,7 @@ function viewForm(id) {
       <button class="step" data-d="0.5" ${dis} aria-label="เพิ่ม ${esc(c.name)} ครึ่งคะแนน">+</button></div>
       ${c.max <= 10 ? `<div class="chips">${Array.from({ length: c.max + 1 }, (_, v) => `<button data-v="${v}" ${dis} aria-label="${esc(c.name)} ${v} คะแนน">${v}</button>`).join("")}</div>` : ""}
       <p class="msg" role="alert"></p></div>`).join("")}
-    <div class="sum"><div class="tot"><b>คะแนนที่ท่านให้ทีมนี้</b><span class="num"><span id="tot"></span> <small>/ ${full()}</small></span></div>
+    <div class="sum"><div class="tot"><b>คะแนนที่ท่านให้ทีมนี้</b><span class="num"><span id="tot"></span> <small>/ ${maxTotal()}</small></span></div>
     ${lock ? "" : `<div class="pair"><button class="btn alt" id="save">บันทึก</button><button class="btn" id="next">บันทึก / ทีมถัดไป</button></div>`}</div></div>`;
 
   const cards = [...app.querySelectorAll(".crit")];
@@ -583,7 +594,7 @@ function viewForm(id) {
       data = await call("vote_save", { p_round: data.round, p_team: id, p_scores: vals.map(Number) });
       store.set(key, null);
       const n = data.teams.length, order = data.teams.map((_, j) => data.teams[(i + 1 + j) % n]);
-      const to = next && order.find(x => !x.scores);
+      const to = next && order.find(x => !full(x.scores));
       toast(next && !to ? "บันทึกแล้ว ให้คะแนนครบทุกทีมแล้ว" : "บันทึกคะแนนแล้ว");
       go(to ? "team-" + to.id : "");
     } catch (e) { btns.forEach(b => b.disabled = false); problem(e); }
@@ -603,11 +614,11 @@ function board(d) {
   const get = (j, t) => d.scores.find(s => s.judge === j.id && s.team === t.id)?.scores || null;
   const rows = d.teams.map((t, i) => {
     const by = d.judges.map(j => get(j, t));
-    return { id: t.id, no: i + 1, name: t.name, by, voted: by.filter(Boolean).length, total: r1(sum(by.map(s => s ? sum(s) : 0))) };
-  }).sort((a, b) => !!b.voted - !!a.voted || b.total - a.total || a.no - b.no);
+    return { id: t.id, no: i + 1, name: t.name, by, any: by.some(Boolean), voted: by.filter(full).length, total: r1(sum(by.map(s => s ? sum(s) : 0))) };
+  }).sort((a, b) => b.any - a.any || b.total - a.total || a.no - b.no);
   rows.forEach(r => {
-    r.rank = r.voted ? 1 + rows.filter(x => x.voted && x.total > r.total).length : null;
-    r.tie = r.voted && rows.some(x => x !== r && x.voted && x.total === r.total);
+    r.rank = r.any ? 1 + rows.filter(x => x.any && x.total > r.total).length : null;
+    r.tie = r.any && rows.some(x => x !== r && x.any && x.total === r.total);
   });
   const per = sum(d.criteria.map(c => c.max));
   return { rows, per, max: per * d.judges.length, final: d.judges.every(j => j.confirmed) };
@@ -617,12 +628,12 @@ function boardHtml(d, open = new Set()) {
   const b = board(d), jt = s => s ? fmt(sum(s)) : "–";
   return `<div class="ranks">${b.rows.map(r => `<details class="rank ${r.rank === 1 ? "first" : ""}" data-id="${r.id}" ${open.has(String(r.id)) ? "open" : ""}><summary>
       <span class="pos num">${r.rank ?? "–"}</span>
-      <div><h3>${tname(r.name)}</h3>${r.tie ? `<span class="tag warn">คะแนนเท่ากัน</span> ` : ""}${r.voted < d.judges.length ? `<span class="tag">โหวตแล้ว ${r.voted}/${d.judges.length} ท่าน</span>` : ""}</div>
+      <div><h3>${tname(r.name)}</h3>${r.tie ? `<span class="tag warn">คะแนนเท่ากัน</span> ` : ""}${r.voted < d.judges.length ? `<span class="tag">โหวตครบ ${r.voted}/${d.judges.length} ท่าน</span>` : ""}</div>
       <span class="pts num">${fmt(r.total)}<small> / ${b.max}</small></span>
       <div class="bar"><i style="width:${r.total / b.max * 100}%"></i></div>
       <div class="by">${d.judges.map((j, k) => `<span>${esc(j.name)} <b>${jt(r.by[k])}</b></span>`).join("")}</div></summary>
       <div class="scroll"><table><tr><th>หัวข้อ</th>${d.judges.map(j => `<th>${esc(j.name)}</th>`).join("")}<th>รวม</th></tr>
-      ${d.criteria.map((c, k) => `<tr><td>${esc(c.name)}</td>${r.by.map(s => `<td>${s ? fmt(s[k]) : "–"}</td>`).join("")}<td><b>${fmt(sum(r.by.map(s => s ? s[k] : 0)))}</b></td></tr>`).join("")}
+      ${d.criteria.map((c, k) => `<tr><td>${esc(c.name)}</td>${r.by.map(s => `<td>${s ? cell(s[k]) || "–" : "–"}</td>`).join("")}<td><b>${fmt(sum(r.by.map(s => s ? s[k] : 0)))}</b></td></tr>`).join("")}
       </table></div></details>`).join("")}</div>
     <div class="printonly"><h1>${esc(d.title)}</h1><p>${esc(d.detail)}</p>
       <p><b>${d.mode === "demo" ? "ข้อมูลทดลอง ไม่ใช่ผลจริง" : b.final ? "ผลสมบูรณ์ กรรมการยืนยันครบทุกท่าน" : "ผลยังไม่สมบูรณ์ กรรมการยืนยันไม่ครบ"}</b></p>
@@ -650,24 +661,27 @@ const adminTop = tab => head(data.name, data.title) + modeBar() + `<nav><div>${[
 // ---------- ตั้งค่างาน ----------
 function viewSetup() {
   const live = data.mode === "live";
-  setup ??= structuredClone({ year: data.year, title: data.title, detail: data.detail, criteria: data.criteria, teams: data.teams });
+  setup ??= structuredClone({ year: data.year, title: data.title, detail: data.detail, criteria: data.criteria.map((c, from) => ({ ...c, from })), teams: data.teams });
+  const isNew = (kind, x) => kind === "teams" ? !x.id : x.from == null;
   const rows = (kind, extra) => setup[kind].map((x, i) => `<div data-kind="${kind}" data-i="${i}">
     <input class="txt" data-f="name" maxlength="80" value="${esc(x.name)}" aria-label="ชื่อรายการที่ ${i + 1}">${extra ? extra(x) : ""}
-    ${live ? "" : `<button data-del aria-label="ลบ ${esc(x.name)}">ลบ</button>`}</div>`).join("");
-  const add = (kind, label) => live ? "" : `<button class="btn alt small" data-add="${kind}">+ ${label}</button>`;
+    ${live && !isNew(kind, x) ? "" : `<button data-del aria-label="ลบ ${esc(x.name)}">ลบ</button>`}</div>`).join("");
+  const add = (kind, label) => `<button class="btn alt small" data-add="${kind}">+ ${label}</button>`;
   app.innerHTML = adminTop("setup") + `<div class="wrap">
     <h2 class="sec" style="margin-top:0">สถานะงาน: ${live ? "งานจริง" : "โหมดทดลอง"}</h2>
     ${live ? `<p style="margin-bottom:12px">เมื่อประกาศผลแล้ว กดปุ่มนี้เพื่อเก็บผลลงสถิติรายปี ล้างข้อมูล และใส่ข้อความของงานถัดไป</p>
-      <button class="btn alt" data-go="newyear">จบงานและเตรียมงานปีถัดไป</button>`
+      <button class="btn alt" data-go="newyear">จบงานและเตรียมงานปีถัดไป</button>
+      <h2 class="sec">ซ้อมก่อนวันงาน</h2><p style="margin-bottom:12px">ล้างคะแนนที่ซ้อมไว้แล้วเริ่มใหม่ ยังอยู่ในโหมดงานจริงเหมือนเดิม และไม่เก็บลงสถิติ</p>
+      <button class="btn alt" data-act="clear">ล้างคะแนนซ้อม</button>`
     : `<p style="margin-bottom:12px">ทดลองได้เต็มที่ ก่อนเริ่มประกวดให้กดเริ่มงานจริง คะแนนทดลองจะถูกล้างทั้งหมด</p>
       <div class="pair"><button class="btn alt" data-act="fill">เติมคะแนนตัวอย่าง</button><button class="btn alt" data-act="clear">ล้างคะแนนทดลอง</button><button class="btn" data-act="start">ล้างคะแนนและเริ่มงานจริง</button><button class="btn alt" data-go="newyear">ล้างข้อมูล เตรียมงานปีถัดไป</button></div>`}
     <h2 class="sec">ข้อมูลงาน</h2>
-    ${live ? `<p class="muted" style="margin-bottom:10px">ระหว่างงานจริงแก้ได้เฉพาะชื่อ เพิ่มหรือลบรายการไม่ได้</p>` : `<p class="muted" style="margin-bottom:10px">ถ้าเพิ่มหรือลบรายการ หรือเปลี่ยนคะแนนเต็ม คะแนนทดลองจะถูกล้าง</p>`}
+    ${live ? `<p class="muted" style="margin-bottom:10px">ระหว่างงานจริงแก้ชื่อ เพิ่มทีม และเพิ่มหัวข้อได้ คะแนนเดิมไม่หาย แต่ลบหรือเปลี่ยนคะแนนเต็มของรายการเดิมไม่ได้</p>` : `<p class="muted" style="margin-bottom:10px">เพิ่มทีมหรือหัวข้อได้โดยคะแนนเดิมไม่หาย ถ้าลบรายการหรือเปลี่ยนคะแนนเต็ม คะแนนทดลองจะถูกล้าง</p>`}
     <label class="field">ปี พ.ศ. (ใช้ในสถิติรายปี)<input class="txt" id="syear" inputmode="numeric" maxlength="4" value="${esc(setup.year ?? "")}"></label>
     <label class="field">ชื่องาน<input class="txt" id="stitle" maxlength="150" value="${esc(setup.title)}"></label>
     <label class="field">รายละเอียด / วันที่จัดงาน<input class="txt" id="sdetail" maxlength="150" value="${esc(setup.detail)}"></label>
     <h2 class="sec">ทีมที่เข้าประกวด (${setup.teams.length})</h2><div class="rows">${rows("teams")}</div>${add("teams", "เพิ่มทีม")}
-    <h2 class="sec">หัวข้อให้คะแนน และคะแนนเต็ม</h2><div class="rows">${rows("criteria", x => `<input class="txt max" data-f="max" inputmode="numeric" maxlength="3" value="${esc(x.max)}" aria-label="คะแนนเต็ม" ${live ? "disabled" : ""}>`)}</div>${add("criteria", "เพิ่มหัวข้อ")}
+    <h2 class="sec">หัวข้อให้คะแนน และคะแนนเต็ม</h2><div class="rows">${rows("criteria", x => `<input class="txt max" data-f="max" inputmode="numeric" maxlength="3" value="${esc(x.max)}" aria-label="คะแนนเต็ม" ${live && !isNew("criteria", x) ? "disabled" : ""}>`)}</div>${add("criteria", "เพิ่มหัวข้อ")}
     <button class="btn" data-act="savesetup" style="margin-top:28px">บันทึกการตั้งค่า</button></div>`;
 }
 app.addEventListener("input", e => {
@@ -726,7 +740,7 @@ async function memberAction(kind, el) {
 app.addEventListener("paste", e => {
   const r = e.target.closest?.('[data-kind="teams"]');
   const lines = (e.clipboardData?.getData("text") || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if (!r || lines.length < 2 || data.mode === "live") return;
+  if (!r || lines.length < 2 || (data.mode === "live" && setup.teams[r.dataset.i].id)) return;
   e.preventDefault();
   setup.teams[r.dataset.i].name = lines[0];
   setup.teams.splice(+r.dataset.i + 1, 0, ...lines.slice(1).map(name => ({ name })));
@@ -801,7 +815,7 @@ async function csv(d) {
   const status = d.mode === "demo" ? "ข้อมูลทดลอง" : b.final ? "ผลสมบูรณ์" : "ผลยังไม่สมบูรณ์";
   const rows = [[d.title], [d.detail], [status], [],
     ["อันดับ", "ทีมที่", "ชื่อทีม", ...d.judges.flatMap(j => [...d.criteria.map(c => `${j.name} - ${c.name} (${c.max})`), `${j.name} - รวม (${b.per})`]), `คะแนนรวม (${b.max})`],
-    ...b.rows.map(r => [r.rank ?? "", r.no, r.name, ...r.by.flatMap(s => s ? [...s.map(fmt), fmt(sum(s))] : [...d.criteria.map(() => ""), ""]), fmt(r.total)])];
+    ...b.rows.map(r => [r.rank ?? "", r.no, r.name, ...r.by.flatMap(s => s ? [...s.map(cell), fmt(sum(s))] : [...d.criteria.map(() => ""), ""]), fmt(r.total)])];
   const text = "\ufeff" + rows.map(r => r.map(q).join(",")).join("\r\n"), name = "ผลคะแนนประกวด.csv";
   if (window.claude) {
     const dl = await window.claude.use("downloads").catch(() => null);
@@ -830,11 +844,25 @@ const acts = {
   csv: () => csv(data),
   print: () => window.print(),
   async fill() { data = await call("admin_fill_demo"); toast("เติมคะแนนตัวอย่างแล้ว"); go(""); },
-  clear: () => reset("demo", "ล้างคะแนนทดลอง?", "คะแนนทดลองของกรรมการทุกท่านจะหายไป", "ล้างคะแนน"),
+  async clear() {
+    const live = data.mode === "live";
+    data = await call("results");  // นับจากข้อมูลล่าสุดก่อนถาม
+    const list = data.judges.map(j => `${esc(j.name)}: ${data.scores.filter(s => s.judge === j.id).length} ทีม${j.confirmed ? " (ยืนยันผลแล้ว)" : ""}`).join("<br>");
+    const pin = await ask({ title: "ล้างคะแนนทั้งหมด?", ok: "ล้างคะแนน", pin: true,
+      text: `${live ? `<div class="note" style="margin-top:0"><b>ตอนนี้เป็นงานจริง</b> ถ้าเริ่มประกวดแล้ว ห้ามกด เพราะคะแนนจริงจะหายจากหน้าผล</div>` : ""}คะแนนที่จะถูกล้าง<br><b>${list}</b><br><br>ทีม หัวข้อ สมาชิก และ PIN ยังอยู่ครบ ใส่ PIN ของคุณเพื่อยืนยัน` });
+    if (!pin) return;
+    const r = await call("admin_clear", { p_pin: pin });
+    if (!r.ok) return toast(ERR[r.error], true);
+    data = await call("results"); render();
+    toast("ล้างคะแนนแล้ว กรรมการเริ่มให้คะแนนใหม่ได้เลย");
+  },
   start: () => reset("live", "เริ่มงานจริง?", "คะแนนทดลองทั้งหมดจะถูกล้าง และหน้าโหวตจะพร้อมรับคะแนนจริง", "เริ่มงานจริง"),
   newyear: startNewYear,
   async savesetup() {
-    const c = { ...setup, year: Number(setup.year), criteria: setup.criteria.map(x => ({ name: x.name, max: Number(x.max) })) };
+    const c = { ...setup, year: Number(setup.year), criteria: setup.criteria.map(x => ({ name: x.name, max: Number(x.max), from: x.from })) };
+    const nt = c.teams.filter(x => !x.id).length, nc = c.criteria.filter(x => x.from == null).length;
+    if (data.mode === "live" && (nt || nc) && !await ask({ title: "เพิ่มระหว่างงานจริง?", ok: "เพิ่ม",
+      text: `เพิ่ม ${[nt && nt + " ทีม", nc && nc + " หัวข้อ"].filter(Boolean).join(" และ ")} คะแนนที่ให้ไว้แล้วไม่หาย<br><br>กรรมการทุกท่านต้องให้คะแนนส่วนที่เพิ่ม แล้วกดยืนยันผลใหม่` })) return;
     data = await call("admin_setup", { p_config: c });
     setup = null; toast("บันทึกการตั้งค่าแล้ว"); viewSetup();
   },
@@ -894,7 +922,7 @@ function signOut(msg) {
 function problem(e) {
   if (e.message === "SESSION" || e.message === "FORBIDDEN") return signOut(ERR.SESSION);
   toast(say(e), true);
-  if (["ROUND", "CONFIRMED", "INCOMPLETE"].includes(e.message)) refresh(true);
+  if (["ROUND", "CONFIRMED", "INCOMPLETE", "CRITERIA"].includes(e.message)) refresh(true);
 }
 // ดึงข้อมูลล่าสุด วาดใหม่เฉพาะเมื่อข้อมูลเปลี่ยนและไม่ได้กำลังกรอกฟอร์ม
 async function refresh(force) {

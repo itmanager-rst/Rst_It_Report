@@ -8,9 +8,9 @@
  * หน้าเว็บไม่ได้อ่านชีตโดยตรง ทุกคำขอผ่าน doPost ซึ่งตรวจบทบาทก่อนส่งข้อมูลกลับ
  * ชีตต้องตั้งเป็น "จำกัด" (Restricted) เสมอ เพราะคนที่เปิดชีตได้จะเห็นคะแนนทั้งหมด
  */
-var CODE_VERSION = 'r2-2026-12-26-superadmin-yearly-stats';
+var CODE_VERSION = 'r5-2026-12-28-clear-scores';
 
-var API_LEVEL = 2;
+var API_LEVEL = 4;
 
 // บทบาท: judge = โหวตอย่างเดียว / admin = ดูผลและจัดการงาน (พี่น้ำ พี่อุ๋ย)
 //        super = แอดมินระบบ เห็นและจัดการได้ทุกอย่าง รวมถึงออก PIN ให้ทุกคน
@@ -24,7 +24,8 @@ var TABS = {
   Teams: ['id', 'name'],
   Criteria: ['name', 'max'],
   Scores: ['judge_id', 'team_id', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 'updated_at'],
-  History: ['id', 'saved_at', 'saved_by', 'data1', 'data2', 'data3', 'data4', 'data5', 'data6', 'data7', 'data8']
+  History: ['id', 'saved_at', 'saved_by', 'data1', 'data2', 'data3', 'data4', 'data5', 'data6', 'data7', 'data8'],
+  Backup: ['id', 'saved_at', 'saved_by', 'data1', 'data2', 'data3', 'data4', 'data5', 'data6', 'data7', 'data8']  // คะแนนที่ถูกล้างด้วยปุ่มล้างคะแนน ไม่นับเป็นสถิติ
 };
 var USERS_HEAD = ['ชื่อ (แก้ในแอป)', 'สิทธิ์', 'PIN (แก้ตรงนี้ได้ ตัวเลข 6 หลัก)', 'id (ห้ามแก้)'];
 var SEED = {
@@ -46,8 +47,8 @@ var SEED = {
     [4, 'ทีมไถนา ไม่ไถเงิน (สาขากุฉินารายณ์)'], [5, 'ทีมอาชีพที่มีเกียรติ แต่ไม่มีกิน'],
     [6, 'ทีมหมูเด้ง'], [7, 'ทีมคนดีศรีไทบ้าน']
   ],
-  Criteria: [['ชื่อทีม', 10], ['ท่าประจำทีม', 10], ['พรีเซนอาชีพ', 10], ['ภาพรวมทีม', 10]],
-  Users: [], Scores: [], History: []
+  Criteria: [['ชื่อทีม', 10], ['ท่าประจำทีม', 10], ['พรีเซนอาชีพ', 10], ['การแต่งกาย', 10], ['ภาพรวมทีม', 10]],
+  Users: [], Scores: [], History: [], Backup: []
 };
 
 // ==================== ติดตั้ง (รันจากหน้า Apps Script) ====================
@@ -55,20 +56,7 @@ var SEED = {
 /** รันครั้งแรกและทุกครั้งที่อัปเดตโค้ด: เติมเฉพาะแท็บ บัญชี และ PIN ที่ยังไม่มี ข้อมูลและ PIN เดิมไม่เปลี่ยน */
 function install() {
   checkPrivate_();
-  var ss = SpreadsheetApp.getActive();
-  Object.keys(TABS).forEach(function (name) {
-    var sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
-    if (sh.getLastRow() > 0) return;
-    var head = TABS[name], rows = SEED[name];
-    // คอลัมน์ข้อความเป็น Plain text เพื่อไม่ให้ชื่ออย่าง 1/2 กลายเป็นวันที่
-    sh.getRange(1, head.indexOf('name') + 1 || 1, sh.getMaxRows(), 1).setNumberFormat('@');
-    if (name === 'Settings') sh.getRange(1, 2, sh.getMaxRows(), 1).setNumberFormat('@');
-    if (name === 'Users') sh.getRange(1, 3, sh.getMaxRows(), 1).setNumberFormat('@');
-    sh.getRange(1, 1, 1, head.length).setValues([name === 'Users' ? USERS_HEAD : head]).setFontWeight('bold');
-    if (rows.length) sh.getRange(2, 1, rows.length, head.length).setValues(rows);
-    sh.setFrozenRows(1);
-  });
+  Object.keys(TABS).forEach(ensureTab_);
   secret_();
   var out = [];
   withLock_(function () {
@@ -90,6 +78,27 @@ function install() {
   Logger.log('เรียบร้อย ดู PIN ของทุกคนได้ที่แท็บ Users ในชีต' + (out.length ? '\nออก PIN ใหม่ให้: ' + out.join(', ') : '\nทุกคนใช้ PIN เดิม'));
 }
 
+/**
+ * รันครั้งเดียวกับชีตที่ติดตั้งไว้แล้ว: เปลี่ยนหัวข้อให้คะแนนเป็น 5 หัวข้อ เต็ม 50 ต่อกรรมการ (3 ท่าน = 150)
+ * คะแนนที่ให้ไว้ด้วย 4 หัวข้อเดิมใช้ต่อไม่ได้ จึงถูกล้าง ถ้าเป็นคะแนนในงานจริงจะเก็บลงสถิติรายปีก่อน
+ * โหมดงาน รายชื่อทีม สมาชิก และ PIN ไม่เปลี่ยน รันซ้ำได้ ไม่มีผลเพิ่ม
+ */
+function updateCriteria() {
+  withLock_(function () {
+    var c = settings_(), n = judges_().length, next = SEED.Criteria.map(function (r) { return { name: r[0], max: r[1] }; });
+    var full = next.reduce(function (t, k) { return t + k.max; }, 0);
+    var done = 'เต็ม ' + full + ' ต่อกรรมการ x ' + n + ' ท่าน = ' + full * n + ' คะแนนต่อทีม';
+    if (JSON.stringify(c.criteria) === JSON.stringify(next)) { Logger.log('เป็น 5 หัวข้ออยู่แล้ว ไม่ได้เปลี่ยนอะไร: ' + done); return; }
+    var had = read_('Scores').length, saved = c.mode === 'live' && had > 0;
+    if (saved) saveHistory_({ id: 'updateCriteria' });
+    clearScores_();
+    write_('Criteria', next);
+    set_({ round: c.round + 1 });
+    Logger.log('เปลี่ยนแล้ว: ' + next.map(function (k) { return k.name; }).join(', ') + '\n' + done +
+      '\nคะแนนเดิมที่ล้าง ' + had + ' รายการ' + (saved ? ' (เก็บไว้ในสถิติรายปีแล้ว)' : ''));
+  });
+}
+
 /** ใช้เมื่อแอดมินลืม PIN: ออก PIN ใหม่ให้พี่น้ำ พี่อุ๋ย และแอดมินระบบ */
 function resetAdminPins() {
   checkPrivate_();
@@ -97,6 +106,41 @@ function resetAdminPins() {
     read_('Members').forEach(function (m) { if (m.role !== 'judge') newPin_(m.id); });
   });
   Logger.log('ออก PIN ใหม่แล้ว ดูได้ที่แท็บ Users');
+}
+
+// สร้างแท็บเมื่อยังไม่มี แท็บที่มีข้อมูลแล้วไม่ถูกแตะ
+function ensureTab_(name) {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() > 0) return;
+  var head = TABS[name], rows = SEED[name];
+  // คอลัมน์ข้อความเป็น Plain text เพื่อไม่ให้ชื่ออย่าง 1/2 กลายเป็นวันที่
+  sh.getRange(1, head.indexOf('name') + 1 || 1, sh.getMaxRows(), 1).setNumberFormat('@');
+  if (name === 'Settings') sh.getRange(1, 2, sh.getMaxRows(), 1).setNumberFormat('@');
+  if (name === 'Users') sh.getRange(1, 3, sh.getMaxRows(), 1).setNumberFormat('@');
+  sh.getRange(1, 1, 1, head.length).setValues([name === 'Users' ? USERS_HEAD : head]).setFontWeight('bold');
+  if (rows.length) sh.getRange(2, 1, rows.length, head.length).setValues(rows);
+  sh.setFrozenRows(1);
+}
+
+/** กดล้างคะแนนผิด: รันฟังก์ชันนี้เพื่อนำคะแนนชุดล่าสุดที่ล้างกลับมา ใช้ได้เมื่อยังไม่มีคะแนนใหม่ */
+function restoreLastClear() {
+  withLock_(function () {
+    ensureTab_('Backup');
+    var b = read_('Backup').pop(), c = settings_();
+    if (!b) throw new Error('ยังไม่มีคะแนนที่สำรองไว้');
+    if (read_('Scores').length) throw new Error('มีคะแนนใหม่อยู่แล้ว จึงไม่นำชุดเก่ามาทับ');
+    var d = saved_(b), max = function (l) { return l.map(function (k) { return k.max; }).join(); };
+    if (max(d.criteria) !== max(c.criteria)) throw new Error('หัวข้อให้คะแนนเปลี่ยนไปแล้ว นำคะแนนชุดเก่ากลับมาไม่ได้');
+    write_('Scores', d.scores.map(function (x) {
+      var row = { judge_id: x.judge, team_id: x.team, updated_at: new Date() };
+      x.scores.forEach(function (v, i) { row['s' + (i + 1)] = v; });
+      return row;
+    }));
+    var ok = d.judges.filter(function (j) { return j.confirmed; }).map(function (j) { return j.id; });
+    write_('Members', read_('Members').map(function (m) { if (ok.indexOf(m.id) >= 0) m.confirmed_at = new Date(); return m; }));
+    set_({ round: c.round + 1 });
+    Logger.log('นำคะแนนกลับมาแล้ว ' + d.scores.length + ' รายการ');
+  });
 }
 
 function isPublic_() {
@@ -147,7 +191,7 @@ var API = {
       var u = need_(a, 'judge'), c = settings_(), s = a.p_scores;
       if (c.round !== a.p_round) throw new Error('ROUND');
       if (u.confirmed_at) throw new Error('CONFIRMED');
-      if (!Array.isArray(s) || s.length !== c.criteria.length) throw new Error('SCORE');
+      if (!Array.isArray(s) || s.length !== c.criteria.length) throw new Error(Array.isArray(s) ? 'CRITERIA' : 'SCORE');
       s.forEach(function (v, i) {
         if (typeof v !== 'number' || !(v >= 0 && v <= c.criteria[i].max) || Math.abs(v * 10 - Math.round(v * 10)) > 1e-6) throw new Error('SCORE');
       });
@@ -163,7 +207,7 @@ var API = {
     return withLock_(function () {
       var u = need_(a, 'judge');
       if (settings_().round !== a.p_round) throw new Error('ROUND');
-      if (voteState_(u).teams.some(function (t) { return !t.scores; })) throw new Error('INCOMPLETE');
+      if (voteState_(u).teams.some(function (t) { return !full_(t.scores); })) throw new Error('INCOMPLETE');
       if (!u.confirmed_at) patchMember_(u.id, { confirmed_at: new Date() });
       return voteState_(member_(u.id));
     });
@@ -185,6 +229,20 @@ var API = {
       clearScores_();
       set_({ mode: a.p_mode, round: c.round + 1 });
       return { ok: true };
+    });
+  },
+
+  // ล้างคะแนนและการยืนยันผลเพื่อเริ่มใหม่ โหมดงาน ทีม หัวข้อ สมาชิก และ PIN ไม่เปลี่ยน
+  // สำรองไว้ในแท็บ Backup ก่อน ไม่เก็บลงสถิติรายปี
+  admin_clear: function (a) {
+    var u = need_(a, MANAGE), r = checkPin_(u.id, a.p_pin);
+    if (r !== 'OK') return { ok: false, error: r };
+    return withLock_(function () {
+      var n = read_('Scores').length;
+      if (n) { ensureTab_('Backup'); saveTo_('Backup', u); }
+      clearScores_();
+      set_({ round: settings_().round + 1 });
+      return { ok: true, cleared: n };
     });
   },
 
@@ -220,9 +278,7 @@ var API = {
   admin_history: function (a) {
     need_(a, MANAGE);
     return read_('History').map(function (h) {
-      var text = '';
-      for (var i = 1; i <= 8; i++) text += h['data' + i] || '';
-      return { id: h.id, saved_at: new Date(h.saved_at).toISOString(), data: JSON.parse(text) };
+      return { id: h.id, saved_at: new Date(h.saved_at).toISOString(), data: saved_(h) };
     }).reverse();
   },
 
@@ -260,7 +316,9 @@ var API = {
     });
   },
 
-  // {title, detail, criteria:[{name,max}], teams:[{id,name}]} ทีมใหม่ไม่มี id
+  // {title, detail, criteria:[{name,max,from}], teams:[{id,name}]} ทีมใหม่ไม่มี id หัวข้อใหม่ไม่มี from (ลำดับเดิม)
+  // เพิ่มทีมหรือต่อท้ายหัวข้อ: ทำได้ทุกโหมด คะแนนเดิมอยู่ครบ แต่กรรมการต้องให้คะแนนส่วนที่เพิ่มแล้วยืนยันใหม่
+  // ลบ หรือเปลี่ยนคะแนนเต็มของหัวข้อเดิม: ทำได้เฉพาะโหมดทดลอง และล้างคะแนนทดลอง
   admin_setup: function (a) {
     return withLock_(function () {
       var u = need_(a, MANAGE), c = settings_(), p = a.p_config || {}, old = read_('Teams');
@@ -278,11 +336,14 @@ var API = {
         seen[id] = true;
         return { id: id, name: name_(t.name, 80) };
       });
-      var max = function (l) { return l.map(function (x) { return x.max; }).join(); };
-      var ids = function (l) { return l.map(function (x) { return x.id; }).sort().join(); };
-      var changed = max(crit) !== max(c.criteria) || ids(teams) !== ids(old);
+      var tracked = p.criteria.some(function (x) { return x.from != null; });
+      var changed = c.criteria.some(function (k, i) {
+        return !crit[i] || crit[i].max !== k.max || (tracked && p.criteria[i].from !== i);
+      }) || known.some(function (id) { return !seen[id]; });
+      var added = crit.length > c.criteria.length || teams.length > old.length;
       if (changed && c.mode === 'live') throw new Error('LIVE');
       if (changed) clearScores_();
+      else if (added) unconfirm_();
       write_('Teams', teams);
       write_('Criteria', crit);
       set_({ title: title, detail: detail, year: year, round: c.round + (changed ? 1 : 0), next_team: next });
@@ -357,7 +418,7 @@ function results_(u) {
     return js.some(function (j) { return j.id === s.judge_id; }) && teams.some(function (t) { return t.id === s.team_id; });
   });
   var progress = {};
-  js.forEach(function (j) { progress[j.id] = scores.filter(function (s) { return s.judge_id === j.id; }).length; });
+  js.forEach(function (j) { progress[j.id] = scores.filter(function (s) { return s.judge_id === j.id && full_(vals_(s, c.criteria)); }).length; });
   return { api: API_LEVEL, name: u.name, mode: c.mode, round: c.round, year: c.year, title: c.title, detail: c.detail, criteria: c.criteria,
     progress: progress,
     judges: js.map(function (j) { return { id: j.id, name: j.name, confirmed: !!j.confirmed_at }; }),
@@ -365,20 +426,31 @@ function results_(u) {
     teams: teams.map(function (t) { return { id: t.id, name: t.name }; }),
     scores: scores.map(function (s) { return { judge: s.judge_id, team: s.team_id, scores: vals_(s, c.criteria) }; }) };
 }
-function vals_(s, crit) { return crit.map(function (k, i) { return Number(s['s' + (i + 1)]) || 0; }); }
+// หัวข้อที่เพิ่มทีหลังและยังไม่ได้ให้คะแนนเป็น null ไม่ใช่ 0
+function vals_(s, crit) {
+  return crit.map(function (k, i) { var v = s['s' + (i + 1)]; return v === '' || v == null ? null : Number(v) || 0; });
+}
+function full_(vals) { return !!vals && vals.every(function (v) { return v !== null; }); }
+function unconfirm_() { write_('Members', read_('Members').map(function (m) { m.confirmed_at = ''; return m; })); }
 function clearScores_() {
   write_('Scores', []);
-  write_('Members', read_('Members').map(function (m) { m.confirmed_at = ''; return m; }));
+  unconfirm_();
 }
-function saveHistory_(u) {
+function saved_(row) {
+  var text = '';
+  for (var i = 1; i <= 8; i++) text += row['data' + i] || '';
+  return JSON.parse(text);
+}
+function saveHistory_(u) { saveTo_('History', u); }
+function saveTo_(tab, u) {
   var d = results_(u);
   ['api', 'name', 'members', 'progress'].forEach(function (k) { delete d[k]; });
-  var text = JSON.stringify(d), rows = read_('History');
+  var text = JSON.stringify(d), rows = read_(tab);
   var row = { id: rows.reduce(function (n, h) { return Math.max(n, h.id); }, 0) + 1, saved_at: new Date(), saved_by: u.id };
   // หนึ่งเซลล์เก็บได้ไม่เกิน 50,000 ตัวอักษร จึงแบ่งเป็นหลายคอลัมน์
   if (text.length > 8 * 45000) throw new Error('COUNT');
   for (var i = 0; i * 45000 < text.length; i++) row['data' + (i + 1)] = text.substr(i * 45000, 45000);
-  upsert_('History', function () { return false; }, row);
+  upsert_(tab, function () { return false; }, row);
 }
 function settings_() {
   var c = {};
