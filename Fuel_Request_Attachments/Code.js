@@ -3,7 +3,7 @@
  * Backend : Google Apps Script (Web App) + Google Sheets + Google Drive
  * Dev: tana.pittayatanadol
  *
- * CODE_VERSION: r08-2026-12-19-tractor-fillphotos
+ * CODE_VERSION: r10-2026-12-28-flow-fixes
  *
  * ─────────────────────────────────────────────────────────────
  * ① จุดที่ต้องตั้งค่า
@@ -16,10 +16,10 @@
  *
  * ② ผู้ใช้เริ่มต้น (สร้างโดยฟังก์ชัน setup) : admin / admin1234  → เข้าระบบแล้วเปลี่ยนรหัสผ่านทันที
  */
-const CODE_VERSION    = 'r08-2026-12-19-tractor-fillphotos';
+const CODE_VERSION    = 'r10-2026-12-28-flow-fixes';
 const DRIVE_FOLDER_ID = '1KOthLdot3HMDwBxash_G3nMOKpaPd6P0'; // โฟลเดอร์ Fuel_Request_Attachments
 const SPREADSHEET_ID  = '13R0CkQ8LItQ4UpiMVEyoZ_nifBc1NSxkPgJ0cp5EWmM'; // ชีต RST-FUEL Database
-const APP_URL         = '';
+const APP_URL         = 'https://itmanager-rst.github.io/Rst_It_Report/Fuel_Request_Attachments/index.html';
 const NOTIFY_EMAIL    = true;   // ส่งอีเมลแจ้งผู้อนุมัติเมื่อมีคำขอใหม่
 
 const SHEET_DATA   = 'FuelRequests';
@@ -48,11 +48,11 @@ const ROLES = ['admin', 'reviewer', 'approver', 'branch'];
 const ROLE_LABEL = { admin: 'ผู้ดูแลระบบ', reviewer: 'ผู้อนุมัติขั้นที่ 1', approver: 'ผู้อนุมัติสูงสุด', branch: 'ผู้ใช้สาขา' };
 const REVIEW_ROLES  = ['admin', 'reviewer'];   // อนุมัติขั้นที่ 1 (ระบุลิตร + ระดับน้ำมัน)
 const APPROVE_ROLES = ['admin', 'approver'];   // อนุมัติขั้นสุดท้าย (เซ็นอนุมัติ)
-const FILL_ROLES    = ['admin', 'branch'];     // บันทึกผลการเติม
-const MEMBER_ROLES  = ['admin'];               // แก้ไข/ลบสมาชิก
-const MEMBER_ADD_ROLES = ['admin', 'reviewer', 'approver'];   // ดู/เพิ่มสมาชิก (ไม่ใช่ admin: เพิ่มได้เฉพาะสาขาที่ตัวเองดูแล)
-const WORK_ROLES    = ['admin', 'reviewer'];
-const FILL_MAX_PHOTOS = 3;   // รูปเพิ่มเติมตอนบันทึกผลการเติม (นอกจากรูปบิล) · ต้องตรงกับ CONFIG.FILL_PHOTO_MAX ใน index.html   // ถ่ายรูปส่งงานในเมนู ใบอนุมัติ (ส่งงาน)
+const FILL_ROLES    = ['admin', 'branch', 'reviewer'];   // บันทึกผลการเติม (ผู้ดูแลอนุมัติ 1 บันทึกแทนสาขาได้)
+const MEMBER_ROLES  = ['admin'];               // แก้ไข/ลบสมาชิก + เพิ่ม/แก้ไข/ลบสาขา
+const MEMBER_ADD_ROLES = ['admin', 'reviewer', 'approver'];   // ดู/เพิ่มสมาชิก (ไม่ใช่ admin: เพิ่มได้เฉพาะ "ผู้ใช้สาขา" ในสาขาที่ตัวเองดูแล)
+const WORK_ROLES    = ['admin', 'reviewer'];   // ถ่ายรูปส่งงานในเมนู ใบอนุมัติ (ส่งงาน)
+const FILL_MAX_PHOTOS = 3;   // รูปเพิ่มเติมตอนบันทึกผลการเติม (นอกจากรูปบิล) · ต้องตรงกับ CONFIG.FILL_PHOTO_MAX ใน index.html
 
 /** หัวตารางคำขอ (ลำดับต้องตรงกับ buildRow_ และ rowToObj_) */
 const HEADERS = [
@@ -107,7 +107,17 @@ const COL = {}; HEADERS.forEach((h, i) => COL[h] = i + 1);
 const USER_HEADERS = ['Username', 'FullName', 'Role', 'Branches', 'Email', 'Active', 'PasswordHash', 'Salt', 'MustChangePassword', 'CreatedAt', 'UpdatedAt', 'LastLogin'];
 const UCOL = {}; USER_HEADERS.forEach((h, i) => UCOL[h] = i + 1);
 
-const DEFAULT_BRANCHES = ['สำนักงานใหญ่อุบลราชธานี', 'เดชอุดม', 'ขุขันธ์', 'เบญจลักษ์', 'ศรีสะเกษ', 'ตระการพืชผล', 'ศรีเมืองใหม่', 'กุฉินารายณ์', 'อำนาจเจริญ'];
+/* ─────────── สาขา (ชีต "Branches" : BranchCode | BranchName) — admin เพิ่ม/แก้ไข/ลบได้ในเมนู สมาชิก ─────────── */
+const SHEET_BRANCHES  = 'Branches';
+const BRANCH_HEADERS  = ['BranchCode', 'BranchName', 'CreatedAt', 'UpdatedAt'];
+const DEFAULT_BRANCH_LIST = [
+  ['HQ', 'สำนักงานใหญ่'], ['BR01', 'ขุขันธุ์'], ['BR02', 'เบญจลักษ์'], ['BR03', 'ศรีสะเกษ'], ['BR04', 'ศรีเมืองใหม่'],
+  ['BR05', 'ตระการพืชผล'], ['BR06', 'เดชอุดม'], ['BR07', 'ริมมูล'], ['BR08', 'แจ้งสนิท'], ['BR09', 'ออฟฟิศเชียงราก (โรบอท)'],
+  ['BR10', 'อำนาจเจริญ'], ['BR11', 'กุฉินารายณ์']
+];
+/** ชื่อสาขาเดิม → ชื่อใหม่ (ระบบเปลี่ยนให้อัตโนมัติในคำขอ/สมาชิก/รูปส่งงาน ตอนสร้างชีต Branches ครั้งแรก) */
+const BRANCH_RENAME = { 'สำนักงานใหญ่อุบลราชธานี': 'สำนักงานใหญ่', 'ขุขันธ์': 'ขุขันธุ์' };
+const DEFAULT_BRANCHES = DEFAULT_BRANCH_LIST.map(b => b[1]);
 const DEFAULT_PLATES = ['ผธ9412อบ', 'ผน1056อบ', 'ผบ4158อบ', 'ผบ122อบ', 'ผค7701อบ', 'ผพ2961อบ', 'ผบ5053อบ', 'ผบ2961อบ', 'ผบ2960อบ', 'ผน3524อบ', 'บว5797อบ', 'ผธ8867อบ', 'บธ5829อบ', '81-4331 (รถหกล้อ)', '82-7430 (รถหกล้อ)', '83-9399 (รถหกล้อ)', '84-3992 (รถหกล้อ)'];
 
 /* ═════════════════════ ENTRY POINTS ═════════════════════ */
@@ -153,6 +163,10 @@ function route_(body) {
   if (action === 'checkStatus') return { codeVersion: CODE_VERSION };
 
   const user = requireUser_(body.token);
+  // ยังใช้รหัสผ่านชั่วคราว → ทำรายการใดๆ ไม่ได้จนกว่าจะตั้งรหัสใหม่
+  if (user.mustChangePassword && ['logout', 'me', 'changePassword', 'all'].indexOf(action) < 0) {
+    const e = new Error('กรุณาตั้งรหัสผ่านใหม่ก่อนใช้งาน'); e.code = 'MUST_CHANGE'; throw e;
+  }
   switch (action) {
     case 'logout':         CacheService.getScriptCache().remove('sess_' + body.token); return { done: true };
     case 'me':             return publicUser_(user);
@@ -173,6 +187,9 @@ function route_(body) {
     case 'listUsers':      requireRole_(user, MEMBER_ADD_ROLES); return listUsers_(user);
     case 'saveUser':       requireRole_(user, MEMBER_ADD_ROLES); return saveUser_(user, body.user || {});
     case 'deleteUser':     requireRole_(user, MEMBER_ROLES); return deleteUser_(user, body.username);
+    case 'listBranches':   requireRole_(user, MEMBER_ROLES); return listBranches_();
+    case 'saveBranch':     requireRole_(user, MEMBER_ROLES); return saveBranch_(body.branch || {});
+    case 'deleteBranch':   requireRole_(user, MEMBER_ROLES); return deleteBranch_(body.code);
     default: throw new Error('Unknown action: ' + action);
   }
 }
@@ -232,6 +249,7 @@ function changePassword_(user, oldPw, newPw) {
   const found = findUser_(user.username);
   if (hash_(String(oldPw || ''), found.raw[UCOL.Salt - 1]) !== found.raw[UCOL.PasswordHash - 1]) throw new Error('รหัสผ่านเดิมไม่ถูกต้อง');
   checkPasswordPolicy_(newPw);
+  if (String(newPw) === String(oldPw)) throw new Error('รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสผ่านเดิม');
   const salt = Utilities.getUuid();
   const sh = usersSheet_();
   sh.getRange(found.row, UCOL.PasswordHash, 1, 3).setValues([[hash_(String(newPw), salt), salt, false]]);
@@ -321,10 +339,10 @@ function saveUser_(admin, u) {
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
     const active = u.active !== false;
 
-    // ผู้อนุมัติ (ไม่ใช่ admin): เพิ่มสมาชิกใหม่ได้อย่างเดียว ห้ามตั้ง admin และเลือกได้เฉพาะสาขาที่ตัวเองดูแล
+    // ผู้อนุมัติ (ไม่ใช่ admin): เพิ่มได้เฉพาะ "ผู้ใช้สาขา" ในสาขาที่ตัวเองดูแล (กันการสร้างบัญชีผู้อนุมัติมาเซ็นแทนอีกขั้น)
     if (admin.role !== 'admin') {
       if (!u.isNew) throw new Error('แก้ไขสมาชิกได้เฉพาะผู้ดูแลระบบ');
-      if (role === 'admin') throw new Error('คุณไม่มีสิทธิ์เพิ่มผู้ดูแลระบบ');
+      if (role !== 'branch') throw new Error('คุณเพิ่มได้เฉพาะ "ผู้ใช้สาขา" — บทบาทอื่นให้ผู้ดูแลระบบเป็นผู้เพิ่ม');
       const scope = userBranches_(admin);
       if (scope) {
         if (!branches.length) throw new Error('กรุณาเลือกสาขาที่คุณดูแลอย่างน้อย 1 สาขา');
@@ -402,6 +420,7 @@ function setup() {
   }
 
   usersSheet_();
+  branchesSheet_();
   if (!allUsers_().some(x => x.user.role === 'admin')) {
     const salt = Utilities.getUuid(), now = new Date();
     usersSheet_().appendRow(['admin', 'ผู้ดูแลระบบ', 'admin', '', '', true, hash_('admin1234', salt), salt, true, now, now, '']);
@@ -428,8 +447,14 @@ function handleCreate_(user, body) {
   if (!sig) throw new Error('กรุณาลงชื่อผู้ขอ (เซ็นชื่อ)');
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
+  // รหัสกันส่งซ้ำจากหน้าเว็บ: เน็ตหลุดหลังบันทึกแล้วกดส่งอีกครั้ง → คืนเลขที่เดิม ไม่สร้างแถวใหม่
+  const cache = CacheService.getScriptCache();
+  const reqId = str_(body.requestId, 60);
+  const dupKey = reqId ? 'req_' + user.username + '_' + reqId : '';
   let row, refId;
   try {
+    const dup = dupKey ? cache.get(dupKey) : null;
+    if (dup) return { refId: dup, status: S_L1, duplicate: true };
     const sheet = getDataSheet_();
     refId = nextRefId_(sheet);
     const mileageUrl = saveFile_(files.mileage, refId + '_mileage', p.requestDate);
@@ -438,6 +463,7 @@ function handleCreate_(user, body) {
     row = buildRow_(refId, p, mileageUrl, receiptUrl, user.username, sigUrl);
     sheet.appendRow(row);
     SpreadsheetApp.flush();
+    if (dupKey) { try { cache.put(dupKey, refId, SESSION_SECONDS); } catch (_) {} }
   } finally {
     lock.releaseLock();
   }
@@ -534,6 +560,7 @@ function handleFill_(user, body) {
   const liters = Math.round(Number(body.liters) * 100) / 100;
   const amount = Math.round(Number(body.amount) * 100) / 100;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('กรุณาระบุวันที่เติม');
+  if (date > Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd')) throw new Error('วันที่เติมต้องไม่เกินวันนี้');
   if (!(liters > 0)) throw new Error('กรุณาระบุจำนวนลิตรที่เติม');
   if (!(amount > 0)) throw new Error('กรุณาระบุยอดเงิน (บาท)');
 
@@ -542,6 +569,9 @@ function handleFill_(user, body) {
   try {
     const sh = getDataSheet_();
     const x = loadRequest_(sh, user, refId, S_OK); rec = x.rec;
+    // เร็วสุด = วันที่ส่งคำขอ หรือวันที่เข้าเติมที่ระบุในคำขอ (แล้วแต่วันไหนมาก่อน)
+    const minDate = [rec.requestDate, rec.timestamp.slice(0, 10)].filter(Boolean).sort()[0];
+    if (minDate && date < minDate) throw new Error('วันที่เติมต้องไม่ก่อนวันที่ขอ (' + minDate + ')');
     if (rec.approvedLiters && liters > rec.approvedLiters + 0.5) throw new Error('เติมเกินจำนวนที่อนุมัติ (' + rec.approvedLiters + ' ลิตร)');
     if (!body.receipt && !rec.receiptPhotoUrl) throw new Error('กรุณาแนบรูปบิลน้ำมัน');
     const receiptUrl = body.receipt ? saveFile_(body.receipt, refId + '_receipt', rec.requestDate) : rec.receiptPhotoUrl;
@@ -680,15 +710,16 @@ function getDataSheet_() {
 }
 
 function getConfig_() {
+  const branchList = getBranchList_();
   const sh = getSS_().getSheetByName(SHEET_CONFIG);
-  const base = { branches: DEFAULT_BRANCHES, plates: DEFAULT_PLATES, fuelTypes: FUEL_TYPES, tankLevels: TANK_LEVELS };
+  const base = { branches: branchList.map(b => b.name), branchList: branchList, plates: DEFAULT_PLATES, fuelTypes: FUEL_TYPES, tankLevels: TANK_LEVELS };
   if (!sh || sh.getLastRow() < 2) return base;
   const all = sh.getRange(1, 1, sh.getLastRow(), Math.max(2, sh.getLastColumn())).getDisplayValues();
   const head = all[0].map(h => String(h).trim());
   const col = (name, fallbackIdx) => { const i = head.indexOf(name); return i >= 0 ? i : fallbackIdx; };
   const list = (i) => i < 0 ? [] : all.slice(1).map(r => String(r[i] || '').trim()).filter(Boolean);
-  const branches = list(col('Branches', 0)), plates = list(col('LicensePlates', 1)), fuels = list(col('FuelTypes', -1));
-  return { branches: branches.length ? branches : DEFAULT_BRANCHES, plates: plates.length ? plates : DEFAULT_PLATES,
+  const plates = list(col('LicensePlates', 1)), fuels = list(col('FuelTypes', -1));
+  return { branches: base.branches, branchList: branchList, plates: plates.length ? plates : DEFAULT_PLATES,
            fuelTypes: fuels.length ? fuels : FUEL_TYPES, tankLevels: TANK_LEVELS };
 }
 
@@ -974,4 +1005,126 @@ function fixTankLevels_() {
   let n = 0;
   const out = vals.map(r => { if (r[0] instanceof Date) { n++; return [tankText_(r[0])]; } return [r[0]]; });
   if (n) { rng.setValues(out); Logger.log('ซ่อมระดับน้ำมันในถังที่ถูกแปลงเป็นวันที่ ' + n + ' แถว'); }
+}
+/* ═════════════════════ สาขา (Branches) ═════════════════════ */
+
+/** ชีต Branches — ถ้ายังไม่มี: สร้าง + ใส่สาขาเริ่มต้น + เปลี่ยนชื่อสาขาเดิมในข้อมูลเก่าให้ตรง (BRANCH_RENAME) */
+function branchesSheet_() {
+  const ss = getSS_();
+  let sh = ss.getSheetByName(SHEET_BRANCHES);
+  if (sh) return sh;
+  const lock = LockService.getScriptLock();
+  const mine = !lock.hasLock();          // เรียกจากฟังก์ชันที่ถือ lock อยู่แล้ว → ไม่ล็อก/ปลดซ้ำ
+  if (mine) lock.waitLock(20000);
+  try {
+    sh = ss.getSheetByName(SHEET_BRANCHES);
+    if (sh) return sh;
+    sh = ss.insertSheet(SHEET_BRANCHES);
+    sh.getRange(1, 1, 1, BRANCH_HEADERS.length).setValues([BRANCH_HEADERS])
+      .setFontWeight('bold').setBackground('#171717').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.getRange('A:B').setNumberFormat('@');
+    const now = new Date();
+    sh.getRange(2, 1, DEFAULT_BRANCH_LIST.length, 4).setValues(DEFAULT_BRANCH_LIST.map(b => [b[0], b[1], now, now]));
+    Object.keys(BRANCH_RENAME).forEach(oldName => renameBranchEverywhere_(oldName, BRANCH_RENAME[oldName]));
+    SpreadsheetApp.flush();
+    return sh;
+  } finally { if (mine) lock.releaseLock(); }
+}
+
+function branchRows_() {
+  const sh = branchesSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, BRANCH_HEADERS.length).getValues()
+    .map((r, i) => ({ row: i + 2, code: String(r[0]).trim(), name: String(r[1]).trim(), updatedAt: fmtTs_(r[3]) }))
+    .filter(b => b.name);
+}
+
+/** [{code, name}] ตามลำดับในชีต */
+function getBranchList_() {
+  const list = branchRows_().map(b => ({ code: b.code, name: b.name }));
+  return list.length ? list : DEFAULT_BRANCH_LIST.map(b => ({ code: b[0], name: b[1] }));
+}
+
+/** รายการสาขา + จำนวนสมาชิก/คำขอที่ใช้สาขานั้น (หน้า admin) */
+function listBranches_() {
+  const users = allUsers_().map(x => x.user);
+  const counts = {};
+  const sh = getDataSheet_(), last = sh.getLastRow();
+  if (last > 1) sh.getRange(2, COL.Branch, last - 1, 1).getDisplayValues().forEach(r => { counts[r[0]] = (counts[r[0]] || 0) + 1; });
+  return branchRows_().map(b => ({ code: b.code, name: b.name, updatedAt: b.updatedAt,
+    users: users.filter(u => u.branches.indexOf(b.name) >= 0).length, records: counts[b.name] || 0 }));
+}
+
+/** เพิ่ม (isNew) / แก้ไขสาขา — แก้ชื่อแล้วระบบเปลี่ยนชื่อในคำขอเดิม สมาชิก และรูปส่งงานให้ด้วย */
+function saveBranch_(b) {
+  const code = str_(b.code, 20).toUpperCase();
+  const name = str_(b.name, 100).replace(/\s+/g, ' ');
+  if (!/^[A-Z0-9_-]{1,20}$/.test(code)) throw new Error('รหัสสาขาใช้ได้เฉพาะ A-Z, 0-9, _ - (ไม่เกิน 20 ตัว)');
+  if (!name) throw new Error('กรุณากรอกชื่อสาขา');
+  if (/[,|]/.test(name)) throw new Error('ชื่อสาขาห้ามมีเครื่องหมาย , หรือ |');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = branchesSheet_(), rows = branchRows_(), now = new Date();
+    const orig = b.isNew ? null : rows.find(x => x.code === str_(b.originalCode, 20).toUpperCase());
+    if (!b.isNew && !orig) throw new Error('ไม่พบสาขา ' + b.originalCode);
+    if (rows.some(x => x !== orig && x.code === code)) throw new Error('มีรหัสสาขา ' + code + ' อยู่แล้ว');
+    if (rows.some(x => x !== orig && x.name === name)) throw new Error('มีสาขาชื่อ "' + name + '" อยู่แล้ว');
+    if (b.isNew) {
+      sh.appendRow([code, name, now, now]);
+    } else {
+      sh.getRange(orig.row, 1, 1, 2).setValues([[code, name]]);
+      sh.getRange(orig.row, 4).setValue(now);
+      if (orig.name !== name) renameBranchEverywhere_(orig.name, name);
+    }
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  return listBranches_();
+}
+
+/** ลบสาขา — ต้องไม่มีสมาชิกผูกกับสาขานั้น และไม่มีคำขอที่ยังไม่จบ (คำขอเดิมยังเก็บชื่อสาขาไว้ในประวัติ) */
+function deleteBranch_(code) {
+  code = str_(code, 20).toUpperCase();
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const rows = branchRows_();
+    const b = rows.find(x => x.code === code);
+    if (!b) throw new Error('ไม่พบสาขา ' + code);
+    if (rows.length <= 1) throw new Error('ต้องมีอย่างน้อย 1 สาขา');
+    const used = allUsers_().map(x => x.user).filter(u => u.branches.indexOf(b.name) >= 0).map(u => u.username);
+    if (used.length) throw new Error('ยังมีสมาชิกในสาขา ' + b.name + ' (' + used.join(', ') + ') — แก้ไขสาขาของสมาชิกก่อนลบ');
+    const open = getRecords_().filter(r => r.branch === b.name && [S_L1, S_L2, S_OK].indexOf(r.status) >= 0);
+    if (open.length) throw new Error('สาขา ' + b.name + ' ยังมีคำขอที่ยังไม่จบ ' + open.length + ' รายการ (' + open.slice(0, 3).map(r => r.refId).join(', ') + (open.length > 3 ? ', ...' : '') + ') — ดำเนินการหรือยกเลิกก่อนลบ');
+    branchesSheet_().deleteRow(b.row);
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  return listBranches_();
+}
+
+/** เปลี่ยนชื่อสาขาในชีต FuelRequests (Branch), Users (Branches) และ WorkPhotos (Branch) */
+function renameBranchEverywhere_(oldName, newName) {
+  if (!oldName || oldName === newName) return;
+  const swapCol = (sh, col) => {
+    const last = sh.getLastRow();
+    if (last < 2) return;
+    const rng = sh.getRange(2, col, last - 1, 1), vals = rng.getValues();
+    let n = 0;
+    const out = vals.map(r => { if (String(r[0]).trim() === oldName) { n++; return [newName]; } return [r[0]]; });
+    if (n) rng.setValues(out);
+  };
+  swapCol(getDataSheet_(), COL.Branch);
+  swapCol(workSheet_(), 3);
+  const us = usersSheet_(), last = us.getLastRow();
+  if (last > 1) {
+    const rng = us.getRange(2, UCOL.Branches, last - 1, 1), vals = rng.getValues();
+    let n = 0;
+    const out = vals.map(r => {
+      const list = String(r[0] || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (list.indexOf(oldName) < 0) return [r[0]];
+      n++;
+      return [list.map(x => x === oldName ? newName : x).filter((v, i, a) => a.indexOf(v) === i).join(', ')];
+    });
+    if (n) rng.setValues(out);
+  }
 }

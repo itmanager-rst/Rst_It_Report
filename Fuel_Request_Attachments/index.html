@@ -178,6 +178,7 @@ tbody tr:hover { background: #fafafa; }
 tbody tr.selected, .card.selected { background: var(--brand-soft); }
 .card.selected { border-color: #fca5a5; }
 #toast { z-index: 70 !important; }
+#modal:has(#pwForm[data-forced]) .modal-head [data-close] { display: none; }   /* บังคับตั้งรหัสใหม่: ปิดหน้าต่างไม่ได้ */
 /* ตารางประวัติ: แสดงเฉพาะจอกว้าง (ไม่ใช้ class hidden เพราะ .card.hidden บังคับซ่อนทับ md:block) */
 .desk-table { display: none; }
 @media (min-width: 768px) { .desk-table { display: block; } }
@@ -1477,6 +1478,7 @@ const api = {
     }
     if (!json.ok) {
       if (json.code === 'AUTH' && body.action !== 'login' && body.token === auth.token) onAuthLost(json.error);
+      if (json.code === 'MUST_CHANGE' && !$('#pwForm[data-forced]')) openChangePassword(true);
       const err = new Error(json.error || 'เกิดข้อผิดพลาด'); err.code = json.code; throw err;
     }
     return json.data;
@@ -1685,6 +1687,13 @@ async function loadData(force = false) {
   })();
   state.loading = p;
   return p;
+}
+
+/** ใส่ผลที่บันทึกแล้วลงข้อมูลชุดปัจจุบัน (ระหว่างเปิดหน้าต่าง ข้อมูลอาจถูกรีเฟรชเป็นชุดใหม่) และทิ้งผลโหลดเก่าที่ยังค้าง */
+function applySaved(refId, res) {
+  state.loadSeq++;
+  const cur = state.records.find((x) => x.refId === refId);
+  if (cur) Object.assign(cur, res);
 }
 
 /* ═════════════════════ Tabs ═════════════════════ */
@@ -1916,7 +1925,10 @@ async function onSubmit(e) {
     const files = {};
     if (state.files.mileage) files.mileage = state.files.mileage;
     const signature = state.reqPad.toDataURL();
-    const res = await api.post({ action: 'create', payload, files, signature });
+    // ข้อมูลชุดเดิมที่ส่งซ้ำ (เช่น เน็ตหลุด) ใช้ requestId เดิม เพื่อให้เซิร์ฟเวอร์ไม่สร้างรายการซ้ำ
+    const reqKey = JSON.stringify([auth.user.username, payload, files.mileage?.data, signature]);
+    if (state.pendingReq?.key !== reqKey) state.pendingReq = { key: reqKey, id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12) };
+    const res = await api.post({ action: 'create', requestId: state.pendingReq.id, payload, files, signature });
     store.set('rst_reqsig_' + auth.user.username, signature);
     store.set('rst_fuel', payload.fuelType);
 
@@ -1935,10 +1947,11 @@ async function onSubmit(e) {
         ${isDemo() ? '<p class="text-xs text-amber-600 mt-3">(โหมด Demo — ยังไม่ได้บันทึกลง Google Sheets)</p>' : ''}
         <button class="btn-primary mt-5" data-close>ตกลง</button>
       </div>`);
-    resetForm(form);
+    state.pendingReq = null;
+    form.reset();   // → event 'reset' → resetForm()
   } catch (err) {
     console.error(err);
-    toast('ส่งข้อมูลไม่สำเร็จ: ' + err.message, 'error', 6000);
+    toast(err.code === 'NET' ? 'ไม่ได้รับคำตอบจากเซิร์ฟเวอร์ — กด "ส่งคำขอ" อีกครั้งได้เลย ถ้ารายการเดิมบันทึกไปแล้ว ระบบจะไม่สร้างซ้ำ' : 'ส่งข้อมูลไม่สำเร็จ: ' + err.message, 'error', 8000);
   } finally {
     btn.disabled = false;
     btn.innerHTML = '<span class="btn-label">ส่งคำขอเติมน้ำมัน</span>';
@@ -1947,8 +1960,8 @@ async function onSubmit(e) {
 
 function syncReqSigLast() { $('#reqSigLast').classList.toggle('hidden', !store.get('rst_reqsig_' + (auth.user?.username || ''))); }
 
+/** ทำงานต่อจาก event 'reset' (เบราว์เซอร์ล้างช่องให้แล้ว) — ใส่ค่าเริ่มต้นกลับ */
 function resetForm(form) {
-  form.reset();
   setTimeout(() => {
     $$('.input.invalid', form).forEach(clearError);
     $('#requestDate').value = todayISO();
@@ -2351,7 +2364,7 @@ function openDecision(refId, decision, stage) {
       if (stage === 1) Object.assign(body, { liters: lit, tankLevel: tank });
       const res = await api.post(body);
       if (signature) { store.set(sigKey, signature); state.sigCache[`${refId}|${stage === 1 ? 'reviewer' : 'approver'}`] = signature; }
-      Object.assign(r, res);
+      applySaved(refId, res);
       closeModal();
       toast(`${res.status} · ${refId}`, approve ? 'success' : 'info');
       updatePendingBadge();
@@ -2536,8 +2549,10 @@ function getMyNoticeSeen() {
   return s;
 }
 function myNewNotices() {
-  const seen = getMyNoticeSeen();
-  return myDecided().filter((r) => decidedAt(r) > seen.since && !seen.refs.includes(r.refId + '|' + statusOf(r)))
+  const seen = getMyNoticeSeen(), me = auth.user?.username;
+  // เติมแล้ว: ไม่แจ้ง "อนุมัติแล้ว" ซ้ำ ถ้าเคยแจ้งไปแล้วหรือเป็นคนบันทึกเติมเอง
+  const known = (r) => statusOf(r) === ST.DONE && (r.filledBy === me || seen.refs.includes(r.refId + '|' + ST.OK));
+  return myDecided().filter((r) => !known(r) && decidedAt(r) > seen.since && !seen.refs.includes(r.refId + '|' + statusOf(r)))
     .sort((a, b) => decidedAt(b).localeCompare(decidedAt(a)));
 }
 function markMyNoticesSeen(list) {
@@ -2680,7 +2695,7 @@ function openCancel(refId) {
     const btn = e.currentTarget; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> กำลังยกเลิก...';
     try {
       const res = await api.post({ action: 'cancel', refId, reason });
-      Object.assign(r, res);
+      applySaved(refId, res);
       closeModal();
       toast(`ยกเลิกคำขอ ${refId} แล้ว`, 'info');
       updatePendingBadge();
@@ -2695,6 +2710,7 @@ function openCancel(refId) {
 
 function openFill(refId) {
   const r = state.records.find((x) => x.refId === refId); if (!r) return;
+  const minFill = [r.requestDate, (r.timestamp || '').slice(0, 10)].filter(Boolean).sort()[0] || '';
   openModal('บันทึกผลการเติมน้ำมัน', `
     <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm mb-4">
       <div class="flex justify-between"><span class="ref">${esc(r.refId)}</span>${statusPill(r)}</div>
@@ -2703,7 +2719,7 @@ function openFill(refId) {
     </div>
     <form id="fillForm" class="grid gap-4" novalidate>
       <div class="grid sm:grid-cols-3 gap-4">
-        <label class="field"><span class="label req">วันที่เติม</span><input type="date" name="filledDate" class="input" value="${todayISO()}" /></label>
+        <label class="field"><span class="label req">วันที่เติม</span><input type="date" name="filledDate" class="input" value="${todayISO()}" min="${minFill}" max="${todayISO()}" /></label>
         <label class="field"><span class="label req">จำนวนลิตรที่เติม</span><input type="number" name="liters" class="input" inputmode="decimal" step="0.01" min="0" max="${r.approvedLiters || ''}" placeholder="0.00" /></label>
         <label class="field"><span class="label req">ยอดเงิน (บาท)</span><input type="number" name="amount" class="input" inputmode="decimal" step="0.01" min="0" placeholder="0.00" /></label>
       </div>
@@ -2752,6 +2768,8 @@ function openFill(refId) {
     e.preventDefault();
     const l = Number(f.liters.value), a = Number(f.amount.value);
     if (!f.filledDate.value) { setError(f.filledDate, 'กรุณาระบุวันที่'); return; }
+    if (f.filledDate.value > todayISO()) { setError(f.filledDate, 'วันที่เติมต้องไม่เกินวันนี้'); return; }
+    if (minFill && f.filledDate.value < minFill) { setError(f.filledDate, `ต้องไม่ก่อนวันที่ขอ (${thDate(minFill)})`); return; }
     if (!(l > 0)) { setError(f.liters, 'กรุณาระบุลิตร'); return; }
     if (r.approvedLiters && l > r.approvedLiters + 0.5) { setError(f.liters, `เกินที่อนุมัติ (${liters(r.approvedLiters)} ลิตร)`); return; }
     if (!(a > 0)) { setError(f.amount, 'กรุณาระบุยอดเงิน'); return; }
@@ -2759,7 +2777,7 @@ function openFill(refId) {
     const btn = e.submitter; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> กำลังบันทึก...';
     try {
       const res = await api.post({ action: 'fill', refId, filledDate: f.filledDate.value, liters: l, amount: a, receipt: state.files.fillReceipt, photos: extra });
-      Object.assign(r, res);
+      applySaved(refId, res);
       closeModal(); toast(`บันทึกการเติมแล้ว · ${refId}`);
       updatePendingBadge(); renderTrack();
     } catch (err) { toast(err.message, 'error', 6000); btn.disabled = false; btn.textContent = 'บันทึกผลการเติม'; }
@@ -2929,7 +2947,6 @@ async function onLogin(e) {
     const ok = await enterApp();
     if (ok) {
       toast(`ยินดีต้อนรับ ${res.user.fullName}`, 'success', 2500);
-      if (res.user.mustChangePassword) openChangePassword(true);
     }
   } catch (err) {
     toast(err.message, 'error', 5000);
@@ -2964,6 +2981,16 @@ function applyUser() {
   $$('.role-admin').forEach((el) => el.classList.toggle('hidden', !isRole('admin')));
   $$('.role-members').forEach((el) => el.classList.toggle('hidden', !canAddMembers()));
   if (!$('#recorderName').value) $('#recorderName').value = u.fullName;
+}
+
+/** แท็บจากลิงก์ (#approve / #track / #approved) · หน้าเว็บบน Apps Script อยู่ใน iframe ต้องถาม URL จริงผ่าน google.script.url */
+function initialHash() {
+  const own = location.hash.replace('#', '');
+  if (own || !(window.google && google.script && google.script.url)) return Promise.resolve(own);
+  return Promise.race([
+    new Promise((res) => { try { google.script.url.getLocation((l) => res((l && l.hash) || '')); } catch { res(''); } }),
+    sleep(1500).then(() => '')
+  ]);
 }
 
 /** เข้าแอป พร้อมแสดงสถานะการโหลดทีละขั้น · error ใดๆ ระหว่างทางจะแสดงปุ่มลองใหม่ ไม่ค้าง */
@@ -3004,12 +3031,14 @@ async function runBoot(run) {
   updatePendingBadge();
 
   boot.step(4);
-  const initial = location.hash.replace('#', '');
+  const initial = await initialHash();
+  if (run !== boot.run) return false;
   // ลิงก์จากอีเมล (#approve / #track) เปิดแท็บนั้น ไม่งั้นเปิดแท็บหลักตามบทบาท
   const roleHome = isRole('reviewer', 'approver') ? 'approve' : 'form';
   showTab(['approve', 'track', 'approved'].includes(initial) ? initial : roleHome);
   startAutoRefresh();
   await boot.finish();
+  if (auth.user?.mustChangePassword) openChangePassword(true);   // รวมกรณีรีโหลดหน้าโดยยังไม่ตั้งรหัสใหม่
   setTimeout(checkMyNotices, 400);
   return true;
 }
@@ -3023,14 +3052,16 @@ function openChangePassword(forced = false) {
       <label class="field"><span class="label req">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)</span><input type="password" id="pwNew" class="input" autocomplete="new-password" /></label>
       <label class="field"><span class="label req">ยืนยันรหัสผ่านใหม่</span><input type="password" id="pwNew2" class="input" autocomplete="new-password" /></label>
       <div class="flex justify-end gap-3">
-        ${forced ? '' : '<button type="button" class="btn-ghost" data-close>ยกเลิก</button>'}
+        ${forced ? '<button type="button" class="btn-ghost" id="pwLogout">ออกจากระบบ</button>' : '<button type="button" class="btn-ghost" data-close>ยกเลิก</button>'}
         <button type="submit" class="btn-primary !min-w-0">บันทึกรหัสผ่าน</button>
       </div>
     </form>`);
+  $('#pwLogout')?.addEventListener('click', () => { closeModal(); logout(); });
   $('#pwForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const o = $('#pwOld').value, n = $('#pwNew').value, n2 = $('#pwNew2').value;
     if (n.length < 6) { setError($('#pwNew'), 'อย่างน้อย 6 ตัวอักษร'); return; }
+    if (n === o) { setError($('#pwNew'), 'ต้องไม่ซ้ำกับรหัสผ่านเดิม'); return; }
     if (n !== n2) { setError($('#pwNew2'), 'รหัสผ่านไม่ตรงกัน'); return; }
     const btn = e.submitter; btn.disabled = true;
     try {
@@ -3042,7 +3073,7 @@ function openChangePassword(forced = false) {
 }
 
 /* ═════════════════════ MEMBERS (admin) ═════════════════════ */
-/** admin = จัดการได้ทั้งหมด · ผู้ดูแล (อนุมัติ 1) / ผู้อนุมัติสูงสุด = ดูรายชื่อ + เพิ่มสมาชิกใหม่ (ไม่ใช่ admin) */
+/** admin = จัดการได้ทั้งหมด · ผู้ดูแล (อนุมัติ 1) / ผู้อนุมัติสูงสุด = ดูรายชื่อ + เพิ่มได้เฉพาะ "ผู้ใช้สาขา" */
 const canAddMembers = () => isRole('admin', 'reviewer', 'approver');
 function rolePill(role) { return `<span class="role-pill role-${role}-pill">${esc(ROLE_LABEL[role] || role)}</span>`; }
 
@@ -3188,9 +3219,7 @@ function openMemberForm(username) {
         <label class="field"><span class="label req">บทบาท</span>
           <select name="role" class="input">
             <option value="branch">ผู้ใช้สาขา — ส่งคำขอ/ดูข้อมูลสาขาตัวเอง</option>
-            <option value="reviewer">ผู้ดูแล (อนุมัติ 1) — ตรวจสอบ ระบุจำนวนลิตรที่ให้เติม</option>
-            <option value="approver">ผู้อนุมัติสูงสุด (อนุมัติ 2) — เซ็นอนุมัติ</option>
-            ${isRole('admin') ? '<option value="admin">ผู้ดูแลระบบ — ทุกสิทธิ์ + จัดการสมาชิก</option>' : ''}
+            ${isRole('admin') ? '<option value="reviewer">ผู้ดูแล (อนุมัติ 1) — ตรวจสอบ ระบุจำนวนลิตรที่ให้เติม</option><option value="approver">ผู้อนุมัติสูงสุด (อนุมัติ 2) — เซ็นอนุมัติ</option><option value="admin">ผู้ดูแลระบบ — ทุกสิทธิ์ + จัดการสมาชิก</option>' : ''}
           </select></label>
         <label class="field"><span class="label">อีเมล <span class="text-slate-400 font-normal">(รับแจ้งเตือนคำขอใหม่)</span></span><input type="email" name="email" class="input" value="${esc(data.email)}" /></label>
       </div>
@@ -3254,9 +3283,9 @@ function confirmDeleteMember(username) {
       <button type="button" id="mDelOk" class="btn-danger">ลบสมาชิก</button>
     </div>`);
   $('#mDelOk').addEventListener('click', async (e) => {
-    e.currentTarget.disabled = true;
+    const btn = e.currentTarget; btn.disabled = true;
     try { state.users = await api.post({ action: 'deleteUser', username }); closeModal(); renderMembers(); toast(`ลบ ${username} แล้ว`, 'info'); }
-    catch (err) { toast(err.message, 'error', 5000); e.currentTarget.disabled = false; }
+    catch (err) { toast(err.message, 'error', 5000); btn.disabled = false; }
   });
 }
 
@@ -3495,7 +3524,7 @@ function init() {
   // Form
   const form = $('#fuelForm');
   form.addEventListener('submit', onSubmit);
-  form.addEventListener('reset', (e) => { e.preventDefault(); resetForm(form); });
+  form.addEventListener('reset', () => resetForm(form));
   form.addEventListener('input', (e) => { if (e.target.classList.contains('invalid')) clearError(e.target); });
   $('#licensePlate').addEventListener('change', togglePlateOther);
   $('#tractorRefuel').addEventListener('change', toggleTractor);
@@ -3653,7 +3682,7 @@ function init() {
 
   // Modal
   $('#modalBody').addEventListener('input', (e) => { if (e.target.classList?.contains('invalid')) clearError(e.target); });
-  $('#modal').addEventListener('click', (e) => { if (e.target.closest('[data-close]') && !(e.target.classList.contains('bg-slate-900/50') && $('#pwForm[data-forced]'))) closeModal(); });
+  $('#modal').addEventListener('click', (e) => { if (e.target.closest('[data-close]') && !$('#pwForm[data-forced]')) closeModal(); });
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (closePrintView()) return; if (!$('#pwForm[data-forced]')) closeModal(); });
 
   // Boot: ปุ่มเมื่อโหลดไม่สำเร็จ
