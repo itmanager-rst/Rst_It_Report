@@ -40,8 +40,8 @@ const DEFAULT_LOCATIONS = [];
 // The system's "today" — computed fresh every time the page loads/refreshes, instead of a fixed
 // value, so every date shown or stamped by the app (WO/PR dates, daily-log entries, sales, sub-WO
 // issue timestamps, etc.) always reflects the real current date.
-function nowDateStr(){ try{ return new Date().toISOString().slice(0,10); }catch(e){ return '2026-08-23'; } }
-const TODAY = nowDateStr();
+function nowDateStr(){ try{ return new Date(Date.now()+7*36e5).toISOString().slice(0,10); /* เวลาไทย ไม่เช่นนั้นก่อน 7 โมงเช้าจะได้วันเมื่อวาน */ }catch(e){ return '2026-08-23'; } }
+let TODAY = nowDateStr();
 
 /* ======================= RBAC =======================
    Round K: per-role module permissions became USER-CONFIGURABLE (ตั้งค่า > กำหนดสิทธิ์) instead of
@@ -75,7 +75,7 @@ const ROLES = {
 };
 const PERMISSION_MODULES = [
   {id:'overview', label:'ภาพรวม & กำไร'}, {id:'bom', label:'สูตรการผลิต (BOM)'}, {id:'cost', label:'ต้นทุนการผลิต'},
-  {id:'mrp', label:'วางแผนผลิต (MRP)'}, {id:'pr', label:'ใบขอซื้อ (PR)'}, {id:'wo', label:'ใบสั่งผลิต (WO)'},
+  {id:'mrp', label:'วางแผนผลิต (MRP)'}, {id:'plan', label:'แผนวัตถุดิบ & สั่งซื้อ'}, {id:'pr', label:'ใบขอซื้อ (PR)'}, {id:'wo', label:'ใบสั่งผลิต (WO)'},
   {id:'shopfloor', label:'บันทึกผลผลิตรายวัน'}, {id:'kanban', label:'ติดตามหน้างาน (Kanban)'}, {id:'stock', label:'คลังวัตถุดิบ'},
   {id:'purchaseStatus', label:'สถานะการซื้อ'}, {id:'wip', label:'คลังสินค้าระหว่างทำ'}, {id:'fg', label:'สินค้าสำเร็จรูป'},
   {id:'ai', label:'AI & LINE Notify'}, {id:'settings', label:'ตั้งค่า'},
@@ -349,8 +349,23 @@ function migrateState(s){
   return s;
 }
 function persistLocal(){ try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){} }
-function saveState(){ persistLocal(); scheduleAutoSync(); }
-function resetData(){ state = seedData(); saveState(); ui.view='overview'; render(); toast('รีเซ็ตข้อมูลตัวอย่างเรียบร้อยแล้ว','good'); }
+// "Dirty" = this browser has a local edit that has not yet been confirmed pushed to the shared
+// Google Sheet (e.g. the tab was closed before the debounced auto-push in scheduleAutoSync() had
+// a chance to fire). Stored under its own localStorage key — deliberately NOT part of `state` —
+// so it survives a reload and is never itself sent to/merged from the Sheet. See the boot
+// sequence below for how this prevents an automatic pull-on-load from silently overwriting an
+// edit that never made it to the Sheet.
+const DIRTY_KEY = 'agriforgeMrp_dirty_v1';
+function isDirty(){ try{ return localStorage.getItem(DIRTY_KEY)==='1'; }catch(e){ return false; } }
+function markDirty(v){ try{ localStorage.setItem(DIRTY_KEY, v? '1':'0'); }catch(e){} }
+function saveState(){ persistLocal(); markDirty(true); scheduleAutoSync(); }
+function resetData(){
+  state = seedData();
+  // Quiet save — persist locally only, do NOT auto-push. Resetting to demo data should never
+  // silently overwrite the real shared data already on the Google Sheet.
+  persistLocal(); markDirty(false); setSyncBase(null);
+  ui.view='overview'; render(); toast('รีเซ็ตข้อมูลตัวอย่างเรียบร้อยแล้ว','good');
+}
 /* Selectable data categories for the "ล้างข้อมูล" (clear data) feature — each entry knows how to
    count its own records and how to clear itself + reset any sequence numbers tied to it. Master/
    config data (categories, departments, production steps, operators, Google Sheet/ECOUNT settings
@@ -370,22 +385,21 @@ const RESET_DATA_CATEGORIES = [
 /* Clears only the CHECKED transactional/business-data categories (selectedKeys) to prepare the
    system for real production use. Master/config data under "หน้าตั้งค่า" (categories, departments,
    production steps, operators, Google Sheet/ECOUNT connection settings) is NEVER cleared by this
-   button, regardless of selection — there is simply no checkbox for it. Also force-disables
-   autoSync so an empty local state is never silently pushed over real data already on a connected
-   Google Sheet — the user must explicitly re-sync afterward. */
+   button, regardless of selection — there is simply no checkbox for it. Also persists the cleared
+   state LOCALLY ONLY (no auto-push) so an empty local state is never silently pushed over real
+   data already on the connected Google Sheet — the user must explicitly re-sync afterward. */
 function clearAllBusinessData(selectedKeys){
   const keys = selectedKeys && selectedKeys.length ? selectedKeys : RESET_DATA_CATEGORIES.map(function(c){ return c.key; });
   const cleared = [];
   RESET_DATA_CATEGORIES.forEach(function(c){
     if(keys.indexOf(c.key)!==-1){ c.clear(); cleared.push(c.label); }
   });
-  const hadAutoSync = !!config.autoSync;
-  config.autoSync = false;
-  saveConfig();
-  saveState();
+  // Quiet save — persist locally only, do NOT auto-push. The system always syncs automatically,
+  // but a local data-clear must never silently wipe the real shared data on the Google Sheet.
+  persistLocal(); markDirty(false);
   ui.view = 'settings'; ui.settingsTab = 'resetData';
   render();
-  toast('ล้างข้อมูลเรียบร้อยแล้ว ('+cleared.join(', ')+')'+(hadAutoSync? ' — ปิดซิงค์อัตโนมัติให้แล้ว กรุณาตรวจสอบข้อมูลบน Google Sheet ก่อนเปิดใช้อีกครั้ง':''), 'good');
+  toast('ล้างข้อมูลเรียบร้อยแล้ว ('+cleared.join(', ')+') — ระบบจะไม่ส่งข้อมูลที่ล้างแล้วขึ้น Google Sheet ให้อัตโนมัติ กรุณาตรวจสอบข้อมูลบน Sheet ก่อน แล้วกด "ส่งข้อมูลขึ้น Sheet" เองถ้าต้องการให้ตรงกัน', 'good');
 }
 
 /* ======================= GOOGLE SHEET SYNC (Apps Script Web App) =======================
@@ -407,7 +421,9 @@ const CONFIG_KEY = 'agriforgeMrp_config_v1';
 const SHEET_API_URL = 'https://script.google.com/macros/s/AKfycbyN4BAPIa4xleM0cf0W_-Zv8ASHXbFoSz1YyCNcHNHIImyJ-8tH8znuGRZL9dEt3SdXxQ/exec';
 function loadConfig(){
   // sheetApiUrl is always forced to the constant above, regardless of what (if anything) is sitting
-  // in localStorage from before this change — only autoSync remains a genuine per-browser preference.
+  // in localStorage from before this change. `autoSync` is kept only so an old persisted config
+  // object doesn't error out on load — it no longer controls anything (Round Y follow-up: both
+  // push and pull now always run automatically, see scheduleAutoSync()/boot sequence).
   try{ const raw = localStorage.getItem(CONFIG_KEY); if(raw) return Object.assign({autoSync:false}, JSON.parse(raw), {sheetApiUrl:SHEET_API_URL}); }catch(e){}
   return { sheetApiUrl:SHEET_API_URL, autoSync:false };
 }
@@ -416,8 +432,16 @@ let config = loadConfig();
 let syncState = { status:'idle', lastSyncAt:null, lastError:'' }; // idle | syncing | ok | error
 let syncPushTimer = null;
 function apiConfigured(){ return !!(config.sheetApiUrl && config.sheetApiUrl.trim()); }
+// Round Y follow-up: auto-push now always runs (debounced) whenever the Sheet is configured — no
+// longer gated behind a per-browser "autoSync" opt-in. With boot always auto-PULLING (see below),
+// leaving push as opt-in meant most browsers (autoSync defaults to off, and few people ever find
+// the Settings toggle) never actually sent their edits to the Sheet — so the very next reload's
+// automatic pull would silently overwrite those local edits with the older Sheet data. Making
+// both directions automatic by default is what "the data matches no matter which device opens it"
+// actually requires. `clearAllBusinessData()` and `resetData()` intentionally bypass this (persist
+// locally only) so a local reset/clear is never auto-pushed over real shared data.
 function scheduleAutoSync(){
-  if(!config.autoSync || !apiConfigured()) return;
+  if(!apiConfigured()) return;
   if(syncPushTimer) clearTimeout(syncPushTimer);
   syncPushTimer = setTimeout(function(){ syncPush(true); }, 1500);
 }
@@ -433,8 +457,108 @@ function renderSyncTag(){
   tag.classList.add('ok');
   tag.textContent = '🟢 เชื่อมต่อ Google Sheet • ล่าสุด '+t;
 }
+/* ======================= รวมข้อมูลเมื่อหลายเครื่องแก้พร้อมกัน =======================
+ * เก็บข้อมูลชุดล่าสุดที่ตรงกับ Google Sheet ไว้เป็นฐาน (base) พร้อมรหัส rev ตอนบันทึก ถ้า backend ตอบว่ามีข้อมูลใหม่กว่า
+ * จะเทียบสามทาง: สิ่งที่เครื่องนี้แก้จากฐาน ใส่ลงบนข้อมูลล่าสุด แล้วส่งใหม่ ช่องเดียวกันที่แก้ทั้งสองเครื่องใช้ค่าของเครื่องที่บันทึกทีหลัง */
+const BASE_KEY = 'agriforgeMrp_base_v1';
+let syncBase = null, syncSent = null, syncPushing = null;
+try{ syncBase = JSON.parse(localStorage.getItem(BASE_KEY)); }catch(e){}
+function setSyncBase(rev, json){
+  syncBase = rev? { rev:rev, json:json } : null;
+  try{ if(syncBase) localStorage.setItem(BASE_KEY, JSON.stringify(syncBase)); else localStorage.removeItem(BASE_KEY); }
+  catch(e){ try{ localStorage.removeItem(BASE_KEY); }catch(e2){} }
+}
+function syncJson(){ return JSON.stringify(state, function(k, v){ return k==='hubInfo'? undefined : v; }); }
+// ข้อมูลตัวอย่างที่ติดมากับหน้าเว็บ ห้ามส่งขึ้นไปปนกับข้อมูลจริง
+function isDemoState(s){ return s.materials.some(function(m){ return m.id==='MAT-101'; }) && s.products.some(function(p){ return p.id==='TI-101'; }); }
+function sameJson(a, b){ return a===b || JSON.stringify(a)===JSON.stringify(b); }
+function sameRecord(a, b){
+  return !!a && !!b && Object.keys(a).every(function(k){ const x=a[k], y=b[k]; if(Array.isArray(x) && Array.isArray(y)) return sameJson(x, y); return !(k in b) || (x && typeof x==='object') || (y && typeof y==='object') || String(x===null||x===undefined? '' : x)===String(y===null||y===undefined? '' : y); });
+}
+function hasIds(list){ return Array.isArray(list) && list.length>0 && list.every(function(x){ return x && typeof x==='object' && x.id!==undefined; }); }
+function byId(list){ const o = {}; (list||[]).forEach(function(x){ o[x.id] = x; }); return o; }
+function mergeValue(base, mine, theirs, key){
+  if(mine===undefined && base===undefined) return theirs;
+  if(sameJson(base, mine)) return theirs===undefined? mine : theirs;
+  if(theirs===undefined || sameJson(base, theirs)) return mine;
+  if(/^next.*Seq$/.test(key)) return Math.max(mine||0, theirs||0);
+  if(key==='stock' && typeof base==='number' && typeof mine==='number' && typeof theirs==='number') return theirs+(mine-base);
+  if(Array.isArray(theirs) && Array.isArray(mine)){
+    if(hasIds(theirs) || hasIds(mine)){
+      const b = byId(base), m = byId(mine), t = byId(theirs);
+      return theirs.filter(function(x){ return m[x.id] || !b[x.id]; }).map(function(x){ return m[x.id]? mergeValue(b[x.id], m[x.id], x, '') : x; })
+        .concat(mine.filter(function(x){ return !t[x.id] && !(b[x.id] && sameJson(b[x.id], x)); }));
+    }
+    if(key==='bom' || key==='items' || key==='lines') return mine;
+    // รายการไม่มีรหัส เช่น ประวัติเข้าออกคลัง: เพิ่มเฉพาะแถวที่เครื่องนี้เพิ่ม ตัดเฉพาะแถวที่เครื่องนี้ลบ
+    const count = {};
+    (base||theirs).forEach(function(x){ const k = JSON.stringify(x); count[k] = (count[k]||0)-1; });
+    mine.forEach(function(x){ const k = JSON.stringify(x); count[k] = (count[k]||0)+1; });
+    if(!base) Object.keys(count).forEach(function(k){ count[k] = Math.max(0, count[k]); }); // ไม่รู้ฐาน จึงไม่ตัดของใครออก
+    const kept = theirs.filter(function(x){ const k = JSON.stringify(x); if(count[k]<0){ count[k]++; return false; } return true; });
+    return kept.concat(mine.filter(function(x){ const k = JSON.stringify(x); if(count[k]>0){ count[k]--; return typeof x!=='string' || kept.indexOf(x)<0; } return false; }));
+  }
+  if(theirs && mine && typeof theirs==='object' && typeof mine==='object' && !Array.isArray(theirs) && !Array.isArray(mine)){
+    const out = {};
+    Object.keys(Object.assign({}, theirs, mine)).forEach(function(k){
+      const v = mergeValue((base||{})[k], mine[k], theirs[k], k);
+      if(v!==undefined) out[k] = v;
+    });
+    return out;
+  }
+  return mine;
+}
+const SEQ_OF = { workOrders:'nextWoSeq', purchaseRequests:'nextPrSeq', productionPlans:'nextPlanSeq', sales:'nextSoSeq', dailyLogs:'nextLogSeq' };
+function mergeState(base, mine, theirs, sent){
+  base = base || {};
+  const renamed = [];
+  Object.keys(SEQ_OF).forEach(function(k){
+    const t = byId(theirs[k]), s = byId(sent && sent[k]);
+    // บันทึกรอบก่อนถึง Google Sheet แล้วแต่คำตอบหาย เอกสารของเราเองจึงไม่ใช่เลขชนกัน
+    const ours = (sent && sent[k] || []).filter(function(x){ return sameRecord(x, t[x.id]); });
+    if(ours.length) base[k] = (base[k]||[]).filter(function(x){ return !s[x.id] || !sameRecord(s[x.id], t[x.id]); }).concat(ours);
+    const b = byId(base[k]), m = byId(mine[k]);
+    Object.keys(m).forEach(function(id){
+      if(b[id] || !t[id] || sameRecord(m[id], t[id])) return;
+      const num = /^(.*?)(\d+)$/.exec(id);
+      if(!num) return;
+      let n = 0;
+      Object.keys(t).concat(Object.keys(m)).forEach(function(x){ if(x.indexOf(num[1])===0 && /^\d+$/.test(x.slice(num[1].length))) n = Math.max(n, parseInt(x.slice(num[1].length),10)); });
+      const next = num[1]+String(n+1).padStart(num[2].length,'0');
+      // สองเครื่องออกเลขเดียวกัน: เลขของเครื่องนี้เลื่อนไป พร้อมทุกแถวที่อ้างถึง
+      const at = new RegExp(id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?!\\d)','g');
+      const baseLogs = {}; (base.stockLog||[]).concat(base.dailyLogs||[]).forEach(function(x){ baseLogs[JSON.stringify(x)] = 1; });
+      const swap = function(x){ return JSON.parse(JSON.stringify(x).replace(at, next)); };
+      mine[k] = mine[k].map(function(x){ return x.id===id? swap(x) : x; });
+      ['stockLog','dailyLogs'].forEach(function(l){ if(l!==k) mine[l] = (mine[l]||[]).map(function(x){ return baseLogs[JSON.stringify(x)]? x : swap(x); }); });
+      m[next] = 1; mine[SEQ_OF[k]] = Math.max(mine[SEQ_OF[k]]||0, n+2);
+      renamed.push([id, next]);
+    });
+  });
+  return { state: mergeValue(base, mine, theirs, ''), renamed: renamed };
+}
+function adoptMerged(remote){
+  const mine = JSON.parse(syncJson()), hubInfo = remote.hubInfo;
+  const theirs = Object.assign({}, remote); delete theirs.hubInfo;
+  const m = mergeState(syncBase && JSON.parse(syncBase.json), mine, theirs, syncSent && JSON.parse(syncSent));
+  state = migrateState(m.state); state.hubInfo = hubInfo;
+  m.renamed.forEach(function(r){ if(mrpPlanDraft && mrpPlanDraft.id===r[0]) mrpPlanDraft.id = r[1]; if(ui.woDetailId===r[0]) ui.woDetailId = r[1]; if(ui.prDetailId===r[0]) ui.prDetailId = r[1]; });
+  persistLocal(); render();
+  toast('มีคนอื่นบันทึกไปก่อนหน้า รวมข้อมูลของทั้งสองเครื่องให้แล้ว'+(m.renamed.length? ' เลขที่ซ้ำเปลี่ยนเป็น '+m.renamed.map(function(r){ return r[0]+' เป็น '+r[1]; }).join(', ') : ''),'warning');
+}
+// กลับมาเปิดแท็บเดิม: ดึงของใหม่ให้เอง ถ้าไม่มีอะไรค้างแก้และไม่ได้กำลังกรอกอยู่
+function refreshWhenBack(){
+  if(document.visibilityState!=='visible' || !apiConfigured()) return;
+  TODAY = nowDateStr();
+  const a = document.activeElement;
+  if(isDirty() || syncPushing || syncState.status==='syncing' || Date.now()-(syncState.lastSyncAt||0)<180000) return;
+  if(document.getElementById('modalOverlay') || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+  syncPull(true);
+}
+document.addEventListener('visibilitychange', refreshWhenBack);
 function syncPull(silent){
   if(!apiConfigured()) return Promise.resolve();
+  const wasDirty = isDirty();
   syncState.status='syncing'; renderSyncTag();
   return fetch(config.sheetApiUrl+'?action=getState')
     .then(function(r){ return r.json(); })
@@ -453,13 +577,25 @@ function syncPull(silent){
       // automatic pull on every page load when autoSync is on) — this is exactly what was making
       // ประวัติราคาซื้อ (สถานะการซื้อ) disappear on refresh. Fix: for any key the response doesn't
       // include at all, keep the current local value instead of letting it get reset to empty.
+      if(!wasDirty && isDirty() && syncBase && res.rev){ // มีการแก้ระหว่างรอคำตอบ อย่าทับ
+        adoptMerged(res.state); setSyncBase(res.rev, JSON.stringify(Object.assign({}, res.state, {hubInfo:undefined}))); syncState.status='ok'; syncState.lastSyncAt=Date.now(); renderSyncTag(); scheduleAutoSync();
+        return;
+      }
       const incoming = res.state;
       const merged = Object.assign({}, incoming);
+      // แผนผลิตที่เคยอยู่แค่ในเครื่องนี้ (ก่อนมีชีต ExtraState) ให้ยกขึ้นไปเก็บรวมกันในครั้งแรก
+      const localPlans = res.rev && !syncBase && !isDemoState(state) && state.productionPlans.length? JSON.parse(syncJson()) : null;
+      setSyncBase(res.rev, JSON.stringify(Object.assign({}, incoming, {hubInfo:undefined}))); syncSent = null;
+      if(localPlans){
+        const m = mergeState(null, { productionPlans:localPlans.productionPlans, nextPlanSeq:localPlans.nextPlanSeq }, { productionPlans:incoming.productionPlans||[], nextPlanSeq:incoming.nextPlanSeq||1 }).state;
+        Object.assign(merged, m);
+      }
       Object.keys(state).forEach(function(key){
         if(!(key in incoming)) merged[key] = state[key];
       });
       state = migrateState(merged);
-      persistLocal();
+      persistLocal(); markDirty(false);
+      if(localPlans && !sameJson(state.productionPlans, incoming.productionPlans||[])) saveState();
       syncState.status='ok'; syncState.lastSyncAt=Date.now(); syncState.lastError='';
       render();
       if(!silent) toast('ดึงข้อมูลจาก Google Sheet เรียบร้อย','good');
@@ -471,16 +607,32 @@ function syncPull(silent){
 }
 function syncPush(silent){
   if(!apiConfigured()) return Promise.resolve();
+  // ทีละครั้ง ไม่เช่นนั้นการบันทึกที่ช้ากว่าจะไปถึงทีหลังด้วยข้อมูลเก่า
+  if(syncPushing) return syncPushing.then(function(){ return isDirty() && syncState.status!=='error'? syncPush(silent) : undefined; });
+  syncPushing = syncPushOnce(silent, 3).then(function(){ syncPushing = null; });
+  return syncPushing;
+}
+function syncPushOnce(silent, tries){
   syncState.status='syncing'; renderSyncTag();
-  return fetch(config.sheetApiUrl, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action:'saveState', state:state}) })
+  const json = syncJson();
+  return fetch(config.sheetApiUrl, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: '{"action":"saveState","baseRev":'+JSON.stringify(syncBase? syncBase.rev : '')+',"state":'+json+'}' })
     .then(function(r){ return r.json(); })
     .then(function(res){
+      if(res.conflict){
+        if(isDemoState(state)){ markDirty(false); setSyncBase(null); toast('ข้อมูลในเครื่องเป็นข้อมูลตัวอย่าง จึงดึงข้อมูลจริงจาก Google Sheet มาแทน','warning'); return syncPull(true); }
+        if(!(tries>0)) throw new Error(res.message);
+        adoptMerged(res.state); setSyncBase(res.rev, JSON.stringify(Object.assign({}, res.state, {hubInfo:undefined}))); syncSent = null;
+        return syncPushOnce(silent, tries-1);
+      }
       if(!res.ok) throw new Error(res.message||'บันทึกข้อมูลไม่สำเร็จ');
       syncState.status='ok'; syncState.lastSyncAt=Date.now(); syncState.lastError='';
+      setSyncBase(res.rev, json); syncSent = null;
+      if(syncJson()===json) markDirty(false); // แก้เพิ่มระหว่างส่ง ให้รอบถัดไปส่งต่อ
       renderSyncTag();
       if(!silent) toast('ส่งข้อมูลขึ้น Google Sheet เรียบร้อย','good');
     })
     .catch(function(err){
+      syncSent = json;
       syncState.status='error'; syncState.lastError=String(err); renderSyncTag();
       if(!silent) toast('ส่งข้อมูลขึ้น Google Sheet ไม่สำเร็จ: '+err,'critical');
     });
@@ -516,6 +668,7 @@ const NAV = [
   {id:'bom', ic:'🧱', label:'สูตรการผลิต (BOM)'},
   {id:'cost', ic:'💰', label:'ต้นทุนการผลิต'},
   {id:'mrp', ic:'∑', label:'วางแผนผลิต (MRP)'},
+  {id:'plan', ic:'🧭', label:'แผนวัตถุดิบ & สั่งซื้อ'},
   {id:'pr', ic:'🧾', label:'ใบขอซื้อ (PR)'},
   {id:'wo', ic:'📋', label:'ใบสั่งผลิต (WO)'},
   {id:'shopfloor', ic:'▤', label:'บันทึกผลผลิตรายวัน'},
@@ -813,7 +966,7 @@ function stockStatus(m){
   if(m.stock < m.min) return 'warning';
   return 'good';
 }
-function suggestedOrderQty(m){ return Math.max(0, Math.ceil((m.min+m.safety)-m.stock)); }
+function suggestedOrderQty(m){ return Math.max(0, Math.ceil((m.min+m.safety)-m.stock-hubIncoming(m.id))); }
 function producedByStep(woId, step){
   return state.dailyLogs.filter(function(l){ return l.woId===woId && l.step===step; }).reduce(function(s,l){ return s+l.qty; },0);
 }
@@ -984,6 +1137,7 @@ function viewSubtitle(v){
     bom:'สูตรการผลิต ขั้นตอนที่ใช้ต่อรายการวัตถุดิบ และราคาขายแนะนำจาก % Markup',
     cost:'ต้นทุน/หน่วยของสินค้าที่ Active พร้อมแก้ไขราคาขายและดู Margin',
     mrp:'คำนวณต้นทุนวัตถุดิบที่ต้องใช้ตาม SKU และ Lot No. เทียบสต็อกปัจจุบัน',
+    plan:'งานไหนยังขาดวัตถุดิบ ต้องสั่งอะไร ภายในวันไหน จากสต็อก ECOUNT ล่าสุด',
     pr:'ติดตามใบขอซื้อวัตถุดิบ อนุมัติ และบันทึกเข้า Ecount',
     wo:'ใบสั่งผลิตพร้อมตารางเบิกวัตถุดิบแยกตามขั้นตอนการผลิต',
     kanban:'ติดตามความคืบหน้าของใบสั่งผลิตแต่ละใบผ่านขั้นตอนหน้างาน จนถึงส่งมอบเข้าคลังสินค้าสำเร็จรูป',
@@ -1007,7 +1161,7 @@ function renderSidebarNav(){
       const item = el('<div class="nav-item'+(ui.view===n.id?' active':'')+'"><span class="ic">'+n.ic+'</span><span>'+n.label+'</span></div>');
       if(n.id==='stock' && shortageCount>0) item.appendChild(el('<span class="badge-mini">'+shortageCount+'</span>'));
       if(n.id==='pr' && pendingPr>0) item.appendChild(el('<span class="badge-mini">'+pendingPr+'</span>'));
-      item.addEventListener('click', function(){ ui.view=n.id; document.getElementById('sidebar').classList.remove('open'); render(); });
+      item.addEventListener('click', function(){ if(n.id==='plan'){ planView.data=null; planView.error=''; } ui.view=n.id; document.getElementById('sidebar').classList.remove('open'); render(); });
       wrap.appendChild(item);
     }catch(e){ console.error('nav item render error for', n.id, e); }
   });
@@ -1115,8 +1269,8 @@ function renderOverview(){
   fgProductsOv.forEach(function(p){
     const cat = p.category || 'อื่นๆ';
     if(!fgByCategory[cat]) fgByCategory[cat] = {qty:0, value:0};
-    fgByCategory[cat].qty += p.stock;
-    fgByCategory[cat].value += p.stock*stdCost(p);
+    fgByCategory[cat].qty += Math.max(0, p.stock);
+    fgByCategory[cat].value += Math.max(0, p.stock)*stdCost(p);
   });
   const fgCategories = Object.keys(fgByCategory);
   if(fgCategories.length){
@@ -2225,7 +2379,7 @@ function ensureMrpSelValid(){
    a standalone document — saving does NOT itself create work orders or purchase requests; those
    stay separate explicit actions from the plan editor, same as the single-SKU quick calculator. ---- */
 let mrpPlanDraft = null; // { id, lines:[{productId,targetQty,lotNo}] } — the plan currently being built/edited, or null
-function newProductionPlanId(){ return 'PLAN-2026-'+String(state.nextPlanSeq++).padStart(4,'0'); }
+function newProductionPlanId(){ return 'PLAN-'+TODAY.slice(0,4)+'-'+String(state.nextPlanSeq++).padStart(4,'0'); }
 function startNewProductionPlan(){
   mrpPlanDraft = { id: newProductionPlanId(), lines: [] };
   saveState(); // persists the reserved plan number counter even if the draft is abandoned unsaved
@@ -2441,7 +2595,12 @@ function pendingSupplyForMaterial(materialId){
     const it = r.items.find(function(x){ return x.materialId===materialId; });
     return sum + (it? (it.qty||0) : 0);
   }, 0);
-  return inDraft+inPr;
+  // ใบขอซื้อที่กลายเป็นใบสั่งซื้อใน ECOUNT แล้วนับจากใบสั่งซื้อแทน
+  const covered = Object.keys(hubOrders().covered).reduce(function(s, k){
+    const pr = k.slice(0,-materialId.length-1);
+    return k===pr+'|'+materialId && state.purchaseRequests.some(function(r){ return r.id===pr && r.status==='อนุมัติแล้ว'; })? s+hubOrders().covered[k] : s;
+  }, 0);
+  return inDraft+Math.max(0, inPr-covered)+hubIncoming(materialId);
 }
 function computeMrpRows(productId, qty){
   const p = productById(productId);
@@ -2495,7 +2654,7 @@ function renderMrpResult(host){
     const noteParts=[];
     if(r.reserved>0) noteParts.push('จองไว้ WO อื่น -'+fmtNum(r.reserved));
     if(r.incoming>0) noteParts.push('ที่สั่งซื้อไปแล้ว +'+fmtNum(r.incoming));
-    const noteHtml = noteParts.length? '<div class="helptext" style="font-size:10.5px;margin-top:2px">'+noteParts.join(' • ')+'</div>' : '';
+    const noteHtml = (noteParts.length? '<div class="helptext" style="font-size:10.5px;margin-top:2px">'+noteParts.join(' • ')+'</div>' : '')+hubOrderHtml(r.mat.id, r.shortage<=0);
     body += '<tr><td class="num mono">'+(i+1)+'</td><td class="mono">'+esc(r.mat.id)+'</td><td>'+esc(r.mat.name)+'</td><td class="num mono">'+fmtNum(r.required)+' '+r.mat.unit+'</td>'+
       '<td class="num mono">'+fmtNum(r.availableForNewPlan)+' '+r.mat.unit+noteHtml+'</td>'+
       '<td class="num mono">'+(r.shortage>0? '<span style="color:var(--critical);font-weight:700">'+fmtNum(r.shortage)+'</span>' : '—')+'</td>'+
@@ -2673,6 +2832,7 @@ function renderPR(){
         '<button class="btn sm" data-act="print" data-id="'+r.id+'">🖨</button>'+
         '<button class="btn sm" data-act="export-pr-xlsx" data-id="'+r.id+'">⇩ Excel</button>'+
         (editable && r.status==='รออนุมัติ'? '<button class="btn sm" data-act="approve" data-id="'+r.id+'">อนุมัติ</button><button class="btn sm danger" data-act="reject" data-id="'+r.id+'">ปฏิเสธ</button>' : '')+
+        (editable && r.status==='อนุมัติแล้ว'? '<button class="btn sm" data-act="receive" data-id="'+r.id+'" title="ของเข้าคลังและบันทึกรับใน ECOUNT แล้ว ระบบจะไม่นับใบนี้เป็นของกำลังเข้าอีก">📥 รับของแล้ว</button>' : '')+
       '</td>'+
       '</tr>';
   });
@@ -2785,7 +2945,7 @@ function renderPR(){
           note: document.getElementById('peNote').value.trim(),
         };
         state.prEcountDefaults = { pic:meta.pic, location:meta.location, txnType:meta.txnType, currency:meta.currency, exchangeRate:meta.exchangeRate, project:meta.project, purpose:meta.purpose, department:meta.department };
-        const newPr = { id:'PR-2026-'+String(state.nextPrSeq++).padStart(4,'0'), items:checkedItems.map(function(d){ return {materialId:d.materialId, qty:d.qty}; }), requestedDate:nowDateStr(), neededDate:neededDate||null, status:'รออนุมัติ', approvedDate:null, ecountMeta:meta };
+        const newPr = { id:'PR-'+TODAY.slice(0,4)+'-'+String(state.nextPrSeq++).padStart(4,'0'), items:checkedItems.map(function(d){ return {materialId:d.materialId, qty:d.qty}; }), requestedDate:nowDateStr(), neededDate:neededDate||null, status:'รออนุมัติ', approvedDate:null, ecountMeta:meta };
         state.purchaseRequests.push(newPr);
         ui.prDraft = ui.prDraft.filter(function(d){ return !ui.prDraftChecked[d.materialId]; });
         ui.prDraftChecked = {};
@@ -2825,6 +2985,8 @@ function renderPR(){
     if(exportXlsxBtn){ exportPrExcel(prById(exportXlsxBtn.dataset.id)); return; }
     const appBtn = e.target.closest('[data-act="approve"]');
     if(appBtn){ const pr=prById(appBtn.dataset.id); pr.status='อนุมัติแล้ว'; pr.approvedDate=TODAY; saveState(); render(); toast('อนุมัติใบขอซื้อแล้ว','good'); return; }
+    const rcvBtn = e.target.closest('[data-act="receive"]');
+    if(rcvBtn){ prById(rcvBtn.dataset.id).status='รับของแล้ว'; saveState(); render(); toast('ปิดใบขอซื้อ '+rcvBtn.dataset.id+' แล้ว ยอดคงเหลือจะเพิ่มเมื่อบันทึกรับใน ECOUNT','good'); return; }
     const rejBtn = e.target.closest('[data-act="reject"]');
     if(rejBtn){ prById(rejBtn.dataset.id).status='ปฏิเสธ'; delete ui.prSelected[rejBtn.dataset.id]; saveState(); render(); return; }
   });
@@ -2902,7 +3064,7 @@ function createWorkOrder(opts){
   const p = productById(opts.productId);
   const requestedQty = opts.targetQty||0;
   const finalQty = p? roundUpToLot(p, requestedQty) : requestedQty;
-  const id = 'WO-2026-'+String(state.nextWoSeq++).padStart(4,'0');
+  const id = 'WO-'+TODAY.slice(0,4)+'-'+String(state.nextWoSeq++).padStart(4,'0');
   const wo = {
     id:id, productId:opts.productId, targetQty:finalQty,
     lotNo: opts.lotNo||('LOT-'+TODAY),
@@ -3836,6 +3998,7 @@ function renderStock(){
     {key:'warning', label:'ถึงจุดสั่งซื้อ', color:'warning'},
     {key:'critical', label:'วิกฤต', color:'critical'},
   ];
+  wrap.appendChild(hubBar(visibleMaterials));
   const tiles = el('<div class="grid grid-4"></div>');
   tiles.innerHTML = filterMeta.map(function(f){
     const active = ui.stockFilter===f.key;
@@ -3888,8 +4051,8 @@ function renderStock(){
     }
     rows += '<tr><td class="checkbox-cell">'+(canEdit('pr')? '<input type="checkbox" data-stocksel="'+m.id+'" '+(ui.stockSelected[m.id]?'checked':'')+'/>' : '')+'</td><td class="num mono">'+(i+1)+'</td><td class="mono">'+m.id+'</td><td>'+esc(m.name)+'</td>'+
       '<td>'+esc(m.category||'')+'</td>'+
-      '<td class="num mono">'+fmtNum(m.stock)+' '+m.unit+'</td>'+
-      '<td class="num mono">'+fmtNum(m.min)+'</td>'+
+      '<td class="num mono">'+fmtNum(m.stock)+' '+m.unit+hubTagHtml(m.id)+hubOrderHtml(m.id, m.stock>=m.min+m.safety)+'</td>'+
+      '<td class="num mono">'+fmtNum(m.min)+(m.hubMin && m.hubMin===m.min? '<div class="helptext" style="margin-top:2px">จาก ECOUNT</div>' : '')+'</td>'+
       '<td class="num">'+minOrderCell+'</td>'+
       '<td class="num mono">'+costCell+'</td>'+
       '<td><span class="pill '+st+'"><span class="dot"></span>'+(st==='good'?'ปกติ':st==='warning'?'ถึงจุดสั่งซื้อ':'วิกฤต')+'</span></td>'+
@@ -4433,7 +4596,7 @@ function renderWIP(){
   wipItems.forEach(function(p, i){
     const cost = stdCost(p);
     srows += '<tr><td class="num mono">'+(i+1)+'</td><td class="mono">'+p.id+'</td><td>'+esc(p.name)+'</td>'+
-      '<td class="num mono">'+fmtNum(p.stock)+' '+p.unit+'</td>'+
+      '<td class="num mono">'+fmtNum(p.stock)+' '+p.unit+hubTagHtml(p.id)+'</td>'+
       '<td class="num mono">'+fmtTHB(cost)+'</td>'+
       '<td class="num mono" style="font-weight:700">'+fmtTHB(cost*p.stock)+'</td>'+
       '<td>'+esc(p.category||'-')+'</td>'+
@@ -4568,8 +4731,9 @@ function renderFG(){
   const editable = canEdit('fg');
   const fgProducts = state.products.filter(function(p){ return !p.wipItem; });
   let totalValue=0, totalUnits=0, totalRevenuePotential=0;
-  fgProducts.forEach(function(p){ const cost=stdCost(p); totalValue+=cost*p.stock; totalUnits+=p.stock; totalRevenuePotential+=sellPrice(p)*p.stock; });
+  fgProducts.forEach(function(p){ const cost=stdCost(p); const have=Math.max(0,p.stock); totalValue+=cost*have; totalUnits+=have; totalRevenuePotential+=sellPrice(p)*have; /* ยอดติดลบคือยอดที่ยังไม่ได้ปรับใน ECOUNT ไม่นับเป็นมูลค่า */ });
 
+  wrap.appendChild(hubBar(fgProducts));
   const tiles = el('<div class="grid grid-3"></div>');
   tiles.innerHTML =
     statTile('มูลค่าคลังสินค้าสำเร็จรูป (ตามต้นทุน)', fmtTHB(totalValue), fgProducts.length+' รายการสินค้า') +
@@ -4589,9 +4753,9 @@ function renderFG(){
       ('<span class="pill good" style="font-size:9.5px">✅ ใช้เป็นส่วนประกอบได้</span>'+(editable? '<div style="margin-top:4px"><button class="btn sm ghost" data-act="toggle-fg-component" data-pid="'+esc(p.id)+'">ปิดการใช้งาน</button></div>' : '')) :
       (editable? '<button class="btn sm" data-act="toggle-fg-component" data-pid="'+esc(p.id)+'">+ เปิดใช้เป็นส่วนประกอบ</button>' : '<span class="helptext">—</span>');
     rows += '<tr><td class="num mono">'+(i+1)+'</td><td class="mono">'+p.id+'</td><td>'+esc(p.name)+'<div class="helptext">'+esc(p.category||'')+'</div></td>'+
-      '<td class="num mono">'+fmtNum(p.stock)+' '+p.unit+'</td>'+
+      '<td class="num mono">'+fmtNum(p.stock)+' '+p.unit+hubTagHtml(p.id)+'</td>'+
       '<td class="num mono">'+fmtTHB(cost)+'</td><td class="num mono">'+fmtTHB(price)+'</td>'+
-      '<td class="num mono" style="font-weight:700">'+fmtTHB(cost*p.stock)+'</td>'+
+      '<td class="num mono" style="font-weight:700">'+fmtTHB(cost*Math.max(0,p.stock))+'</td>'+
       '<td class="num mono" style="color:'+(marginPct>=25?'var(--good)':marginPct>=10?'var(--warning)':'var(--critical)')+'">'+fmtNum(marginPct,1)+'%</td>'+
       '<td>'+compCell+'</td></tr>';
   });
@@ -4936,9 +5100,7 @@ function settingsIntegrationsHtml(editable){
         '<button class="btn sm" id="pullBtn">⬇ ดึงข้อมูลจาก Sheet</button>'+
         '<button class="btn sm" id="pushBtn">⬆ ส่งข้อมูลขึ้น Sheet</button>'+
       '</div>'+
-      '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">'+
-        '<input type="checkbox" id="autoSyncToggle" '+(config.autoSync?'checked':'')+'/> ซิงค์ขึ้น Sheet อัตโนมัติทุกครั้งที่มีการบันทึกข้อมูลในระบบ'+
-      '</label>'
+      '<p class="helptext" style="margin-top:12px">🔄 ระบบซิงค์ข้อมูลกับ Google Sheet ให้อัตโนมัติเสมอ ทั้งตอนบันทึกข้อมูล (ส่งขึ้น) และตอนเปิดหน้าเว็บ (ดึงลงมา) — ทุกอุปกรณ์ที่เปิดลิงก์นี้จะเห็นข้อมูลชุดเดียวกัน ไม่ต้องตั้งค่าเพิ่มเติม ใช้ปุ่มด้านบนเฉพาะกรณีต้องการบังคับดึง/ส่งข้อมูลทันทีโดยไม่ต้องรอ</p>'
     ) : '')+
     '<p class="helptext" id="sheetSyncStatusLine" style="margin-top:8px">สถานะ: '+statusLine+'</p>'+
     '<div class="section-title">🔗 เชื่อมต่อ ECOUNT API</div>'+
@@ -5069,7 +5231,18 @@ function renderSettings(){
       }).catch(function(err){ toast('เชื่อมต่อไม่สำเร็จ: '+err, 'critical'); });
       return;
     }
-    if(e.target.id==='pullBtn'){ syncPull(false); return; }
+    if(e.target.id==='pullBtn'){
+      if(isDirty()){
+        openModal('มีข้อมูลที่ยังไม่ได้ส่งขึ้น Sheet',
+          '<p class="helptext">เครื่องนี้มีข้อมูลที่แก้ไขแล้วแต่ยังไม่ได้ส่งขึ้น Google Sheet — ถ้าดึงข้อมูลตอนนี้ การแก้ไขล่าสุดในเครื่องนี้จะถูกทับด้วยข้อมูลจาก Sheet ต้องการดึงข้อมูลต่อหรือไม่?</p>',
+          '<button class="btn ghost" id="modalCancel">ยกเลิก</button><button class="btn danger" id="confirmPullOverwrite">ดึงข้อมูล (ทับของในเครื่อง)</button>');
+        document.getElementById('modalCancel').addEventListener('click', closeModal);
+        document.getElementById('confirmPullOverwrite').addEventListener('click', function(){ closeModal(); syncPull(false); });
+        return;
+      }
+      syncPull(false);
+      return;
+    }
     if(e.target.id==='pushBtn'){ syncPush(false); return; }
     if(e.target.id==='ecountTestBtn'){
       const resultEl = document.getElementById('ecountTestResult');
@@ -5114,10 +5287,6 @@ function renderSettings(){
       return;
     }
   });
-  wrap.addEventListener('change', function(e){
-    if(e.target.id==='autoSyncToggle'){ config.autoSync = e.target.checked; saveConfig(); toast(config.autoSync? 'เปิดซิงค์อัตโนมัติแล้ว':'ปิดซิงค์อัตโนมัติแล้ว','good'); return; }
-  });
-
   wrap.addEventListener('change', function(e){
     if(!editable) return;
     const input = e.target.closest('[data-rename]'); if(!input) return;
@@ -5293,9 +5462,143 @@ function renderSettings(){
   return wrap;
 }
 
+/* ======================= สต็อกจาก DATA HUB (ECOUNT) =======================
+ * getState ของ backend ใส่ยอดคงเหลือจาก Data Hub มาใน materials[].stock / products[].stock แล้ว และแนบ
+ * state.hubInfo บอกที่มาของแต่ละรหัส ส่วนนี้มีหน้าที่แสดงที่มาและสั่งดึงใหม่เท่านั้น */
+function hubStampText(s){ return fmtDateThai(String(s).slice(0,10))+(String(s).slice(11) && String(s).slice(11)!=='00:00'? ' '+String(s).slice(11)+' น.' : ''); }
+function hubTagHtml(id){
+  const h = state.hubInfo;
+  if(!h || !h.asOf) return '';
+  const it = h.items[id];
+  const line = function(t, bad){ return '<div class="helptext" style="margin-top:2px'+(bad?';color:var(--critical)':'')+'">'+t+'</div>'; };
+  if(!it) return line('ไม่พบใน ECOUNT', true);
+  if(it.stale) return line('ยอดเก่า '+hubStampText(it.at), true);
+  if(it.used) return line('ECOUNT '+fmtNum(it.qty)+' หักเบิก '+fmtNum(it.used));
+  return it.qty<0? line('ติดลบใน ECOUNT', true) : '';
+}
+function hubOrders(){ return (state.hubInfo && state.hubInfo.orders) || { sure:{}, ask:{}, covered:{}, asOf:'', receiptAsOf:'', staleDays:0 }; }
+function hubIncoming(id){ return (hubOrders().sure[id]||[]).reduce(function(s,o){ return s+o.left; }, 0); }
+function hubOrderHtml(id, quiet){
+  const o = hubOrders(), text = function(x){ return esc(x.ref)+' จำนวน '+fmtNum(x.left)+(x.due? ' กำหนด '+fmtDateThai(x.due) : ''); };
+  return (o.sure[id]? '<div class="helptext" style="margin-top:2px">กำลังเข้า '+o.sure[id].map(text).join(', ')+'</div>' : '')+
+    (o.ask[id]? '<div class="helptext" style="margin-top:2px'+(quiet? '' : ';color:var(--critical)')+'" title="เลยกำหนดส่งหรือยังไม่มีใบสั่งซื้อ ระบบจึงไม่นับเป็นของเข้า">ถามก่อนสั่งซ้ำ '+o.ask[id].map(text).join(', ')+'</div>' : '');
+}
+function hubOrdersWarning(){
+  const o = hubOrders();
+  if(o.error) return 'อ่านใบสั่งซื้อจาก Data Hub ไม่ได้: '+esc(o.error);
+  return o.staleDays>2? 'รายงานใบสั่งซื้อถึง '+hubStampText(o.asOf)+' และการรับของถึง '+hubStampText(o.receiptAsOf)+' เก่ากว่าสต็อก '+o.staleDays+' วัน ควรส่งเข้า Data Hub ใหม่ก่อนสั่งซื้อ' : '';
+}
+function hubBar(list){
+  const h = state.hubInfo;
+  const bar = el('<div class="card" style="margin-bottom:16px;padding:12px 16px"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between"><div id="hubText"></div><div class="btn-row"></div></div></div>');
+  const text = bar.querySelector('#hubText');
+  if(h && h.asOf){
+    const found = list.filter(function(x){ return h.items[x.id]; });
+    const neg = found.filter(function(x){ return h.items[x.id].qty<0; }).length;
+    text.innerHTML = '<b>ยอดคงเหลือจาก ECOUNT ผ่าน Data Hub ('+esc(h.company)+') ณ '+hubStampText(h.asOf)+'</b><div class="helptext">พบ '+found.length+' จาก '+list.length+' รหัส'+
+      (neg? ' ติดลบ '+neg+' รหัส' : '')+(h.error? ' <span style="color:var(--critical)">ดึงรอบล่าสุดไม่ได้ แสดงยอดที่ดึงไว้ก่อนหน้า: '+esc(h.error)+'</span>' : '')+'</div>'+(hubOrdersWarning()? '<div class="helptext" style="color:var(--critical)">'+hubOrdersWarning()+'</div>' : '');
+  } else {
+    text.innerHTML = '<b style="color:var(--critical)">ยังไม่ได้ยอดจาก Data Hub</b><div class="helptext">ตัวเลขด้านล่างเป็นยอดที่บันทึกในระบบนี้'+(h && h.error? ' ('+esc(h.error)+')' : '')+'</div>';
+  }
+  const btn = el('<button class="btn sm">⟳ ดึงยอดล่าสุด</button>');
+  btn.addEventListener('click', function(){ btn.disabled = true; btn.textContent = 'กำลังดึง...'; hubRefresh().then(function(){ render(); }); });
+  bar.querySelector('.btn-row').appendChild(btn);
+  return bar;
+}
+// ส่งงานที่ค้างบันทึกขึ้นไปก่อนเสมอ ไม่เช่นนั้นการดึงจะทับสิ่งที่เพิ่งแก้ในเครื่องนี้ (กติกาเดียวกับตอนเปิดหน้าเว็บ)
+function hubRefresh(){
+  if(!apiConfigured()) return Promise.resolve();
+  if(syncPushTimer) clearTimeout(syncPushTimer);
+  return (isDirty()? syncPush(true) : Promise.resolve()).then(function(){
+    if(isDirty()) throw new Error('ยังส่งข้อมูลที่แก้ไว้ขึ้น Google Sheet ไม่ได้');
+    return planningCall({action:'planningHubRefresh'});
+  }).then(function(){ return syncPull(true); }).then(function(){ toast('ดึงยอดล่าสุดจาก Data Hub แล้ว','good'); })
+    .catch(function(err){ toast('ดึงยอดจาก Data Hub ไม่สำเร็จ: '+(err.message||err),'critical'); });
+}
+function planningCall(body){
+  return fetch(config.sheetApiUrl, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(body) })
+    .then(function(r){ return r.json(); })
+    .then(function(res){ if(!res.ok) throw new Error(res.message||'ไม่มีข้อมูลตอบกลับ'); return res; });
+}
+
+/* ======================= VIEW: แผนวัตถุดิบ & สั่งซื้อ =======================
+ * ตัวเลขคำนวณที่ backend (StockPlanning.gs) จากข้อมูลใน Google Sheet จึงต้องส่งสิ่งที่แก้ค้างไว้ขึ้นไปก่อน */
+const planView = { data:null, error:'', loading:false, checked:{} };
+function loadPlan(){
+  if(planView.loading) return;
+  planView.loading = true; planView.error = '';
+  if(syncPushTimer) clearTimeout(syncPushTimer);
+  (isDirty()? syncPush(true) : Promise.resolve()).then(function(){ return planningCall({action:'planningLoad'}); }).then(function(res){
+    planView.data = res.data; planView.checked = {};
+    planBuys().forEach(function(m){ planView.checked[m.id] = m.short>0 && !m.ask.length; }); // ติ๊กไว้ให้เฉพาะของที่งานรออยู่ และไม่มีใบเดิมใน ECOUNT ที่ต้องถามก่อน
+  }).catch(function(err){ planView.error = String(err.message||err); })
+    .then(function(){ planView.loading = false; if(ui.view==='plan') render(); });
+}
+function planBuys(){
+  return planView.data.materials.filter(function(m){ return m.buy && materialById(m.id) && !ui.prDraft.some(function(d){ return d.materialId===m.id; }); })
+    .sort(function(a,b){ return (b.short>0)-(a.short>0) || (a.buy.orderBy||'9').localeCompare(b.buy.orderBy||'9') || (b.buy.cost||0)-(a.buy.cost||0); });
+}
+function renderPlan(){
+  const wrap = document.createElement('div');
+  const editable = canEdit('pr');
+  if(!planView.data){
+    if(!apiConfigured()) planView.error = 'ยังไม่ได้เชื่อมต่อ Google Sheet';
+    else if(!planView.error) loadPlan();
+    wrap.appendChild(el('<div class="card"><div class="card-head"><div><h2>'+(planView.error? 'คำนวณแผนไม่สำเร็จ' : 'กำลังคำนวณแผนจากสต็อกล่าสุด')+'</h2><p>'+esc(planView.error)+'</p></div>'+(planView.error? '<button class="btn sm" id="planReload">ลองใหม่</button>' : '')+'</div></div>'));
+  } else {
+    const d = planView.data, buys = planBuys();
+    const jobs = d.jobs, short = jobs.filter(function(j){ return j.status==='short'; }), late = buys.filter(function(m){ return m.buy.late; });
+    const need = buys.filter(function(m){ return m.short>0; }).length;
+    const sel = buys.filter(function(m){ return planView.checked[m.id]; });
+    const story = !jobs.length? 'ยังไม่มีใบสั่งผลิตที่เปิดอยู่' : short.length? short.length+' จาก '+jobs.length+' งานผลิตยังขาดวัตถุดิบ' : 'งานผลิตทั้ง '+jobs.length+' งานไม่มีของขาด';
+    const lead = short.length? 'งานแรกที่ติดคือ '+short[0].id+' '+short[0].name+' ผลิตได้ '+fmtNum(short[0].canNow)+' จาก '+fmtNum(short[0].qty)+' '+short[0].unit : buys.length? 'มี '+buys.length+' รายการต่ำกว่าขั้นต่ำที่ควรเติม' : 'ไม่มีรายการที่ต้องสั่งซื้อ';
+    const head = el('<div class="card" style="margin-bottom:16px"><div class="card-head"><div><h2>'+esc(story)+'</h2><p>'+esc(lead)+'</p></div><div class="btn-row"><button class="btn sm" id="planReload">'+(planView.loading? 'กำลังคำนวณ...' : '⟳ คำนวณใหม่')+'</button>'+
+      '<a class="btn sm" target="_blank" rel="noopener" href="'+esc(config.sheetApiUrl)+'?action=planning">จำลองแผนและดูต้นทุน ↗</a></div></div></div>');
+    wrap.appendChild(head);
+    const warn = hubOrdersWarning();
+    if(warn) wrap.appendChild(el('<div class="card" style="margin-bottom:16px;padding:12px 16px"><b style="color:var(--critical)">'+warn+'</b></div>'));
+    const tiles = el('<div class="grid grid-4"></div>');
+    tiles.innerHTML = statTile('งานที่ผลิตได้ทันที', jobs.filter(function(j){ return j.status==='ready'; }).length+'/'+jobs.length, 'จากของในคลังตอนนี้') +
+      statTile('วัตถุดิบที่งานรออยู่', fmtNum(need), 'รายการที่ต้องซื้อ') + statTile('เลยวันควรสั่งซื้อ', fmtNum(late.length), 'ต้องสั่งทันที') +
+      statTile('มูลค่าที่เลือกไว้', fmtTHB(sel.reduce(function(t,m){ return t+(m.buy.cost||0); },0)), sel.length+' รายการ ตามราคาซื้อล่าสุด');
+    wrap.appendChild(tiles);
+    if(jobs.length){
+      const jc = el('<div class="card" style="margin-top:16px"><div class="card-head"><div><h2>แต่ละงานผลิตได้กี่ชุด</h2></div></div><div class="table-wrap"></div></div>');
+      jc.querySelector('.table-wrap').innerHTML = '<table><thead><tr><th>งาน</th><th>กำหนดเสร็จ</th><th class="th-num">ผลิตได้ทันที</th><th class="th-num">วัตถุดิบที่ขาด</th><th>สถานะ</th></tr></thead><tbody>'+
+        jobs.map(function(j){ const p = j.status==='ready'? ['good','พร้อมผลิต'] : j.status==='waiting'? ['warning','รอของเข้า'] : ['critical','ยังขาดของ'];
+          return '<tr><td>'+esc(j.name)+'<div class="helptext">'+esc(j.id)+'</div></td><td class="mono">'+(j.due? fmtDateThai(j.due) : '-')+'</td><td class="num mono">'+fmtNum(j.canNow)+' / '+fmtNum(j.qty)+' '+esc(j.unit)+'</td><td class="num mono">'+j.shortCount+'</td><td><span class="pill '+p[0]+'"><span class="dot"></span>'+p[1]+'</span></td></tr>'; }).join('')+'</tbody></table>';
+      wrap.appendChild(jc);
+    }
+    const bc = el('<div class="card" style="margin-top:16px"><div class="card-head"><div><h2>ต้องสั่งอะไร ภายในวันไหน</h2><p>หักของในคลัง ของที่จองให้งานอื่น ใบขอซื้อ และใบสั่งซื้อใน ECOUNT ที่ยังไม่รับของแล้ว ระบบเลือกไว้ให้เฉพาะรายการที่งานผลิตรออยู่ และไม่มีใบเดิมใน ECOUNT ที่ต้องยืนยันก่อน</p></div>'+
+      (editable? '<button class="btn sm primary" id="planToPr" '+(sel.length? '' : 'disabled')+'>🧾 ใส่ร่างใบขอซื้อ ('+sel.length+')</button>' : '')+'</div><div class="table-wrap"></div></div>');
+    bc.querySelector('.table-wrap').innerHTML = '<table><thead><tr><th class="checkbox-cell">'+(editable && buys.length? '<input type="checkbox" id="planAll" aria-label="เลือกทั้งหมด" '+(sel.length===buys.length? 'checked' : '')+'/>' : '')+'</th><th>วัตถุดิบ</th><th>ควรสั่งภายใน</th><th class="th-num">คงเหลือ</th><th class="th-num">ควรสั่ง</th><th class="th-num">มูลค่า (บาท)</th><th>ใช้กับงาน</th></tr></thead><tbody>'+
+      (buys.map(function(m){ return '<tr><td class="checkbox-cell">'+(editable? '<input type="checkbox" aria-label="เลือก '+esc(m.name)+'" data-plansel="'+esc(m.id)+'" '+(planView.checked[m.id]? 'checked' : '')+'/>' : '')+'</td><td>'+esc(m.name)+'<div class="helptext mono">'+esc(m.id)+'</div></td>'+
+        '<td>'+(m.buy.late? '<span class="pill critical"><span class="dot"></span>สั่งทันที</span>' : m.buy.orderBy? fmtDateThai(m.buy.orderBy) : 'เติมขั้นต่ำ')+'</td><td class="num mono">'+fmtNum(m.rawStock)+hubTagHtml(m.id)+hubOrderHtml(m.id)+'</td>'+
+        '<td class="num mono" style="font-weight:700">'+fmtNum(m.buy.useQty, m.buy.useQty%1? 2 : 0)+' '+esc(m.unit)+'</td><td class="num mono">'+(m.buy.cost===null? 'ไม่มีราคา' : fmtTHB(m.buy.cost))+'</td><td>'+esc(m.users.join(', ')||'-')+'</td></tr>'; }).join('') ||
+        '<tr><td colspan="7" class="helptext" style="padding:16px">ไม่มีรายการที่ต้องสั่งซื้อ หรืออยู่ในร่างใบขอซื้อแล้ว</td></tr>')+'</tbody></table>';
+    wrap.appendChild(bc);
+  }
+  wrap.addEventListener('change', function(e){
+    if(e.target.id==='planAll'){ planBuys().forEach(function(m){ planView.checked[m.id] = e.target.checked; }); render(); }
+    else if(e.target.dataset.plansel){ planView.checked[e.target.dataset.plansel] = e.target.checked; render(); }
+  });
+  wrap.addEventListener('click', function(e){
+    if(e.target.id==='planReload'){ planView.error=''; loadPlan(); render(); return; }
+    if(e.target.id==='planToPr'){
+      const pick = planBuys().filter(function(m){ return planView.checked[m.id]; });
+      pick.forEach(function(m){ addToPrDraft(m.id, m.buy.useQty); ui.prDraftChecked[m.id] = true; });
+      const dates = pick.map(function(m){ return m.buy.needBy; }).filter(Boolean).sort();
+      if(dates.length && !ui.prNeededDate) ui.prNeededDate = dates[0];
+      planView.data = null; ui.view='pr'; ui.prTab='draft'; render();
+      toast('ใส่ร่างใบขอซื้อ '+pick.length+' รายการแล้ว ตรวจจำนวนก่อนกดออกใบขอซื้อ','good');
+    }
+  });
+  return wrap;
+}
+
 /* ======================= WIRING ======================= */
 const VIEW_RENDERERS = {
-  overview: renderOverview, bom: renderBOM, cost: renderCost, mrp: renderMRP, pr: renderPR,
+  overview: renderOverview, bom: renderBOM, cost: renderCost, mrp: renderMRP, plan: renderPlan, pr: renderPR,
   wo: renderWO, kanban: renderKanban, shopfloor: renderShopfloor, stock: renderStock, purchaseStatus: renderPurchaseStatus, wip: renderWIP, fg: renderFG,
   ai: renderAI, settings: renderSettings,
 };
@@ -5334,16 +5637,28 @@ document.getElementById('resetBtn').addEventListener('click', function(){
 document.getElementById('menuBtn').addEventListener('click', function(){ document.getElementById('sidebar').classList.toggle('open'); });
 document.getElementById('syncStatusTag').addEventListener('click', function(){ ui.view='settings'; ui.settingsTab='integrations'; render(); });
 
+const DRAFT_KEY = 'agriforgeMrp_prDraft_v1';
+try{ const saved = JSON.parse(localStorage.getItem(DRAFT_KEY)); if(Array.isArray(saved)) ui.prDraft = saved.filter(function(d){ return materialById(d.materialId); }); }catch(e){}
+window.addEventListener('pagehide', function(){ try{ localStorage.setItem(DRAFT_KEY, JSON.stringify(ui.prDraft)); }catch(e){} });
 try{
   render();
-  // Always pull the shared Google Sheet data on load, regardless of the "ซิงค์ขึ้น Sheet
-  // อัตโนมัติ" (autoSync) toggle — that toggle only controls auto-PUSH on save (see
-  // scheduleAutoSync). Without an unconditional pull here, any device/browser that has never
-  // explicitly turned autoSync on (e.g. an executive opening the GitHub Pages link on their
-  // phone for the first time) would just render seedData()'s local demo data forever and never
-  // see the team's real shared data. syncPull() has safe merge-not-overwrite semantics (never
-  // wipes local state on an empty/failed response), so this is safe to call unconditionally.
-  if(apiConfigured()){ syncPull(true); }
+  // Always sync with the shared Google Sheet on load, so every device shows the same real data
+  // (see the Round Y note in scheduleAutoSync() above for why push is no longer opt-in either).
+  // One thing an unconditional pull-on-boot must NOT do: overwrite a local edit that this same
+  // browser made but never got around to pushing (e.g. the tab was closed before the debounced
+  // auto-push fired, or the device was offline at the time). isDirty() tracks exactly that case.
+  //   - dirty:     push the pending local edit up FIRST, then pull to reconcile with whatever
+  //                else changed on the Sheet meanwhile. If the push itself fails (still offline),
+  //                skip the pull entirely — pulling now would clobber the still-unsynced edit
+  //                with older Sheet data, which is the exact bug this is guarding against.
+  //   - not dirty: nothing local is at risk, so just pull straight away as before.
+  if(apiConfigured()){
+    if(isDirty()){
+      syncPush(true).then(function(){ if(!isDirty()){ syncPull(true); } });
+    } else {
+      syncPull(true);
+    }
+  }
 }catch(bootErr){
   console.error('Fatal boot error:', bootErr);
   document.body.innerHTML =
