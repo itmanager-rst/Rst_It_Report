@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<script>
+// ============================================================
+// วางลิงก์ Web app ของ Google Apps Script ระหว่างเครื่องหมาย "" ด้านล่าง
+// (Apps Script > Deploy > Manage deployments > ปุ่มคัดลอก) ต้องลงท้ายด้วย /exec
+// ถ้าเว้นว่างไว้ แอปจะเป็น "ตัวอย่างในเครื่องนี้" คะแนนไม่ลง Google Sheet
+// ============================================================
+window.VOTE_CONFIG = {
+  apiUrl: "https://script.google.com/macros/s/AKfycbzEqJ6ItgLa4Ls774EGdbXUsALbcAO09T1O8XEAcPUYA2nYcC8by-IjiX5QiLgMyzhA/exec"
+};
+</script>
+<title>โหวตอาชีพในฝัน</title>
+<meta name="claude:search" content="แอปให้คะแนนประกวดบนมือถือ กรรมการเข้าด้วย PIN เลือกทีมแล้วให้คะแนนแต่ละหัวข้อ ผู้ดูแลเห็นคะแนนรวม อันดับ และตั้งค่างานได้ โทนสีแดงงานปีใหม่ Contest judging form, scoring app, leaderboard.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#a80f2c">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light;--red:#a80f2c;--deep:#7a0a20;--gold:#ffc94d;--ink:#2a1216;--soft:#75575c;--bg:#fff7f3;--card:#fff;--line:#efd9d3;--ok:#0d6b4f;--okbg:#e0f3ea;--warn:#8a4b00;--warnbg:#ffefcc}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Noto Sans Thai",Sarabun,"Leelawadee UI",Thonburi,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+h1,h2,h3,.num{font-family:Mitr,"Noto Sans Thai",sans-serif;font-weight:500;line-height:1.3;margin:0}
+.num{font-variant-numeric:tabular-nums}
+p{margin:0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;touch-action:manipulation}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #1c6dd0;outline-offset:2px}
+.wrap{max-width:860px;margin:0 auto;padding:20px 16px 48px}
+.loading{padding:80px 16px;text-align:center;color:var(--soft)}
+
+.btn{display:block;width:100%;min-height:56px;padding:12px 20px;border-radius:14px;background:var(--red);color:#fff;font-weight:600;font-size:18px;text-align:center}
+.btn.alt{background:#fff;color:var(--red);box-shadow:inset 0 0 0 2px var(--red)}
+.btn.small{display:inline-block;width:auto;min-height:44px;padding:8px 16px;font-size:16px;border-radius:12px}
+.pair{display:flex;gap:12px;flex-wrap:wrap}.pair>.btn{flex:1 1 200px}
+
+header{background:var(--red);color:#fff}
+header>div{max-width:860px;margin:0 auto;padding:14px 16px;display:flex;align-items:center;gap:12px}
+header h1{font-size:20px;flex:1}
+header small{display:block;font:400 14px/1.4 "Noto Sans Thai",sans-serif;color:#ffdfe0}
+header button{min-height:44px;padding:8px 14px;border-radius:12px;background:var(--deep);color:#fff;font-weight:600;flex:none}
+.mode{background:var(--gold);color:#3b2300;text-align:center;font-weight:600;font-size:15px;padding:7px 16px}
+.mode.off{background:var(--ink);color:#fff}
+
+.keep{display:inline-block;max-width:100%}
+
+/* หน้าเข้าสู่ระบบ */
+.login{min-height:100vh;min-height:100dvh;background:var(--red);color:#fff;display:flex;flex-direction:column}
+.sky{position:relative;height:clamp(150px,27vh,260px);overflow:hidden}
+.sky svg{position:absolute;inset:0;width:100%;height:100%}
+.login main{width:100%;max-width:560px;margin:0 auto;padding:4px 20px 40px}
+.login h1{font-size:clamp(27px,7.4vw,40px);text-align:center;text-wrap:balance}
+.login .sub{text-align:center;color:#ffdfe0;margin:6px 0 24px;text-wrap:balance}
+@media(max-width:519px){.who button:last-child:nth-child(odd){grid-column:1/-1}}
+.login h2{font-size:17px;font-weight:400;margin:20px 0 10px}
+.who{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.who button{min-height:64px;padding:10px 12px;border-radius:14px;background:#fff;color:var(--ink);font-weight:600;font-size:18px}
+.who .adm{background:var(--deep);color:#fff}
+.pinbox{background:#fff;color:var(--ink);border-radius:20px;padding:22px}
+.pinbox h2{margin:0 0 14px;font-size:22px;font-weight:500;text-align:center}
+.pin{width:100%;height:68px;text-align:center;font-size:30px;letter-spacing:.4em;padding-left:.4em;border:2px solid var(--line);border-radius:14px;background:var(--bg)}
+.err{color:#b00020;font-weight:600;text-align:center;min-height:1.55em;margin:8px 0;font-size:16px}
+.hint{font-size:15px;color:var(--soft);text-align:center;margin-top:14px}
+
+/* หน้ารายชื่อทีม */
+.lead{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:8px}
+.lead h2{font-size:24px}
+.bar{height:10px;border-radius:9px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--red);border-radius:9px}
+.teams{display:grid;gap:12px;margin:20px 0;padding:0;list-style:none}
+.team{width:100%;min-height:80px;display:grid;grid-template-columns:48px 1fr auto;align-items:center;gap:12px;text-align:left;padding:12px 14px;background:var(--card);border-radius:18px;box-shadow:0 1px 0 var(--line),inset 0 0 0 1px var(--line)}
+.team .no{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:var(--red);color:#fff;font-size:22px}
+.team.done .no{background:var(--ok)}
+.team b{font-weight:600;font-size:18px;line-height:1.4}
+.tag{display:inline-block;padding:3px 11px;border-radius:20px;font-size:14px;font-weight:600;background:#f6e6e2;color:var(--soft);white-space:nowrap}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.warn{background:var(--warnbg);color:var(--warn)}
+.note{border-radius:16px;padding:14px 16px;margin:16px 0;background:var(--warnbg);color:#5a3200}
+.note.ok{background:var(--okbg);color:#084b37}
+@media(max-width:420px){.team{grid-template-columns:44px 1fr}.team .no{width:44px;height:44px;grid-row:span 2}.team .tag{justify-self:start;margin-top:-6px}}
+
+/* หน้าให้คะแนน */
+.crit{background:var(--card);border-radius:18px;box-shadow:inset 0 0 0 1px var(--line);padding:14px;margin-bottom:12px}
+.crit .row{display:grid;grid-template-columns:1fr 52px 92px 52px;gap:8px;align-items:center}
+.crit label{font-weight:600;font-size:18px;line-height:1.35}
+.crit label small{display:block;font-weight:400;font-size:14px;color:var(--soft)}
+.step{height:52px;border-radius:14px;background:#f9e4e0;color:var(--red);font-size:28px;line-height:1}
+.crit input{height:56px;width:100%;text-align:center;font:500 26px Mitr,sans-serif;border:2px solid var(--line);border-radius:14px;background:#fff}
+.crit input.bad{border-color:#b00020}
+.crit .msg{color:#b00020;font-size:15px;font-weight:600}
+.chips{display:flex;gap:3px;margin-top:12px}
+.chips button{flex:1 1 0;height:48px;padding:0;border-radius:10px;background:#f9efec;font:500 17px Mitr,sans-serif}
+.chips .on{background:var(--red);color:#fff}
+.sum{position:sticky;bottom:0;background:var(--bg);padding:12px 0 calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
+.sum .tot{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.tot .num{font-size:34px;color:var(--red)}.tot small{font-size:18px;color:var(--soft)}
+@media(max-width:400px){.crit .row{grid-template-columns:52px 1fr 52px}.crit label{grid-column:1/-1}}
+
+/* หน้าผลคะแนน */
+nav{background:#fff;border-bottom:1px solid var(--line)}
+nav>div{max-width:860px;margin:0 auto;display:flex;padding:0 8px}
+nav a{flex:1;text-align:center;padding:13px 4px;font-size:clamp(14px,4vw,17px);color:var(--soft);text-decoration:none;font-weight:600;border-bottom:4px solid transparent}
+nav a.on{color:var(--red);border-color:var(--red)}
+.judges{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0 24px}
+.judge{background:#fff;border-radius:16px;padding:12px 14px;box-shadow:inset 0 0 0 1px var(--line)}
+.judge .bar{margin:8px 0}
+.judge button{color:var(--red);font-weight:600;min-height:44px;padding:0;text-decoration:underline;font-size:15px}
+.rank{background:#fff;border-radius:18px;margin-bottom:10px;box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+.rank summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:48px 1fr auto;gap:4px 12px;align-items:center;padding:14px}
+.rank summary::-webkit-details-marker{display:none}
+.rank .pos{font-size:30px;text-align:center;color:var(--red)}
+.rank .pts{font-size:28px;text-align:right}.rank .pts small{font-size:15px;color:var(--soft)}
+.rank .bar,.rank .by{grid-column:2/-1}
+.rank .by{font-size:15px;color:var(--soft);display:flex;flex-wrap:wrap;gap:0 16px}
+.rank .by b{color:var(--ink)}
+.rank.first{background:var(--red);color:#fff;box-shadow:none}
+.rank.first .pos{color:var(--gold);font-size:42px}.rank.first h3{font-size:23px}.rank.first .pts{font-size:36px}
+.rank.first .pts small,.rank.first .by,.rank.first .by b{color:#ffe6e2}.rank.first .bar{background:var(--deep)}.rank.first .bar i{background:var(--gold)}
+@media(max-width:420px){.rank summary{grid-template-columns:34px 1fr auto;padding:14px 12px}.rank .pts,.rank.first .pts{font-size:25px}.rank .pts small{display:block;font-size:13px;line-height:1}.rank h3,.rank.first h3{font-size:18px}.rank.first .pos{font-size:36px}}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:16px;background:#fff;color:var(--ink)}
+th,td{padding:9px 10px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
+th{font-weight:600;font-size:14px;background:#fbefec}th:first-child,td:first-child{text-align:left}
+h2.sec{font-size:22px;margin:28px 0 10px}
+.muted{color:var(--soft);font-size:15px}
+.printonly{display:none}
+
+/* สถิติรายปี */
+.year{background:#fff;border-radius:18px;box-shadow:inset 0 0 0 1px var(--line);padding:16px;margin-bottom:16px}
+.yhead{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}.yhead>.num{font-size:32px;line-height:1.1;color:var(--red);flex:none}
+.year>table td:first-child{width:36px}.year>table td:nth-child(2){text-align:left}.year>table tr:first-child{font-weight:600}
+.more{margin:12px 0}.more>summary{cursor:pointer;color:var(--red);font-weight:600;padding:10px 0}
+.ybtn{display:flex;justify-content:space-between;align-items:center;gap:12px}.link{color:var(--red);min-height:44px;text-decoration:underline;font-weight:600}
+.check{display:flex;gap:12px;align-items:flex-start;padding:10px 0}.check input{width:24px;height:24px;flex:none;accent-color:var(--red);margin:1px 0 0}
+
+/* ตั้งค่า */
+.field{display:block;margin-bottom:14px;font-weight:600}
+.txt{width:100%;min-height:50px;border:2px solid var(--line);border-radius:12px;padding:8px 12px;background:#fff;font-weight:400}
+.rows>div{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;align-items:center}
+.rows .txt{flex:1 1 110px}.rows .max{flex:0 0 78px;text-align:center}
+.members>div{padding:12px;background:#fff;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line)}.members .txt{flex:1 1 200px}
+.rows button{min-height:50px;padding:0 14px;border-radius:12px;background:#f9e4e0;color:var(--red);font-weight:600}
+dialog{border:0;border-radius:20px;padding:24px;width:min(440px,calc(100vw - 32px));color:var(--ink)}
+dialog::backdrop{background:#2a0a12b3}
+dialog h2{font-size:22px;margin-bottom:8px}dialog .pin{margin-top:16px}dialog .pair{margin-top:16px}
+.bigpin{font-size:44px;letter-spacing:.15em;text-align:center;color:var(--red);margin:12px 0;user-select:all}
+#busy{width:min(300px,calc(100vw - 48px));text-align:center;padding:28px 20px;outline:0}
+#busy b{display:block;font:500 20px/1.4 Mitr,"Noto Sans Thai",sans-serif}#busy p{color:var(--soft);font-size:15px;margin-top:4px}
+#busy i{display:block;width:52px;height:52px;margin:0 auto 16px;border-radius:50%;border:6px solid var(--line);border-top-color:var(--red);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#busy i{animation-duration:4s}}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);background:var(--ink);color:#fff;border-radius:14px;padding:13px 20px;font-weight:600;z-index:9;display:none}
+#toast.show{display:block}#toast.bad{background:#b00020}
+
+@media print{
+  @page{margin:14mm}
+  body{background:#fff;font-size:12pt}
+  header,nav,.mode,.noprint,.ranks,#toast{display:none!important}
+  .printonly{display:block}.wrap{max-width:none;padding:0}
+  .printonly h1{font-size:18pt}.printonly table{font-size:11pt;margin:10pt 0}.printonly tr{break-inside:avoid}
+  .sign{display:flex;justify-content:space-around;margin-top:40pt;text-align:center}
+}
+</style>
+</head>
+<body>
+<div id="app"><p class="loading">กำลังโหลด…</p></div>
+<dialog id="dlg"></dialog>
+<dialog id="busy" aria-live="assertive"><i></i><b></b><p></p></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<!-- ========== ฐานข้อมูลจำลองสำหรับทดลอง ========== -->
+<script>
+// ฐานข้อมูลจำลองในเบราว์เซอร์ ใช้เมื่อ apiUrl ด้านบนยังว่าง
+// มีกติกาเดียวกับ apps-script/Code.gs แต่ไม่ได้ป้องกันข้อมูลจริง
+window.demoApi = (() => {
+  const KEY = "dreamjob-demo-db2";
+  const fresh = () => ({
+    mode: "demo", round: 1, confirmed: {}, scores: {}, tokens: {}, history: [], next: 8, year: 2569,
+    pins: { judge1: "111111", judge2: "222222", judge3: "333333", nam: "444444", oui: "555555", sysadmin: "666666" },
+    title: 'แบบฟอร์มให้คะแนนประกวด "อาชีพในฝัน"', detail: "งานปีใหม่ RST GROUP วันที่ 30 ธันวาคม 2569",
+    criteria: ["ชื่อทีม", "ท่าประจำทีม", "พรีเซนอาชีพ", "ภาพรวมทีม"].map(name => ({ name, max: 10 })),
+    users: [["judge1", "ผู้บริหาร 1", "judge"], ["judge2", "ผู้บริหาร 2", "judge"], ["judge3", "ผู้บริหาร 3", "judge"],
+            ["nam", "พี่น้ำ", "admin"], ["oui", "พี่อุ๋ย", "admin"], ["sysadmin", "แอดมินระบบ", "super"]].map(([id, name, role]) => ({ id, name, role })),
+    teams: ["ทีมพอกะเทิน", "ทีมตัวตึง พึ่งสิ่งศักดิ์สิทธิ์", "ทีมวิ่งไม่ไหว ใจสั่งมา", "ทีมไถนา ไม่ไถเงิน (สาขากุฉินารายณ์)",
+            "ทีมอาชีพที่มีเกียรติ แต่ไม่มีกิน", "ทีมหมูเด้ง", "ทีมคนดีศรีไทบ้าน"].map((name, i) => ({ id: i + 1, name })),
+  });
+  const MANAGE = ["admin", "super"];
+  let mem = null;
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || mem || fresh(); } catch { return mem || fresh(); } };
+  const save = d => { mem = d; try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} };
+  const fail = m => { throw new Error(m); };
+
+  return async (fn, a = {}) => {
+    const d = load();
+    const need = role => {
+      const u = d.users.find(x => x.id === d.tokens[a.p_token]) || fail("SESSION");
+      return [].concat(role).includes(u.role) ? u : fail("FORBIDDEN");
+    };
+    const info = () => ({ api: 2, year: d.year, mode: d.mode, round: d.round, title: d.title, detail: d.detail, criteria: d.criteria });
+    const state = u => ({ ...info(), name: u.name, confirmed: !!d.confirmed[u.id],
+      teams: d.teams.map(t => ({ ...t, scores: d.scores[u.id + ":" + t.id] || null })) });
+    const results = u => ({ ...info(), name: u.name, teams: d.teams,
+      judges: d.users.filter(x => x.role === "judge").map(x => ({ id: x.id, name: x.name, confirmed: !!d.confirmed[x.id]})),
+      members: d.users.map(x => ({ ...x, has_pin: !!d.pins[x.id] })),
+      progress: Object.fromEntries(d.users.filter(x => x.role === "judge").map(j => [j.id, Object.keys(d.scores).filter(k => k.split(":")[0] === j.id).length])),
+      scores: Object.entries(d.scores).map(([k, s]) => ({ judge: k.split(":")[0], team: +k.split(":")[1], scores: s })) });
+    const archive = () => d.history.unshift({ id: Date.now(), saved_at: new Date().toISOString(), data: structuredClone(results({ role: "admin" })) });
+    const H = {
+      people: () => ({ ...info(), users: d.users }),
+      login() {
+        if (!a.p_pin || d.pins[a.p_user] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
+        const u = d.users.find(x => x.id === a.p_user), token = Math.random().toString(36).slice(2);
+        d.tokens[token] = u.id;
+        return { ok: true, token, id: u.id, role: u.role, name: u.name };
+      },
+      logout() { delete d.tokens[a.p_token]; return { ok: true }; },
+      vote_state: () => state(need("judge")),
+      vote_save() {
+        const u = need("judge");
+        if (a.p_round !== d.round) fail("ROUND");
+        if (d.confirmed[u.id]) fail("CONFIRMED");
+        if (a.p_scores.length !== d.criteria.length || a.p_scores.some((v, i) => typeof v !== "number" || !(v >= 0 && v <= d.criteria[i].max))) fail("SCORE");
+        d.scores[u.id + ":" + a.p_team] = a.p_scores;
+        return state(u);
+      },
+      vote_confirm() {
+        const u = need("judge");
+        if (a.p_round !== d.round) fail("ROUND");
+        if (d.teams.some(t => !d.scores[u.id + ":" + t.id])) fail("INCOMPLETE");
+        d.confirmed[u.id] = true;
+        return state(u);
+      },
+      results: () => results(need(MANAGE)),
+      admin_reset() {
+        const u = need(MANAGE);
+        if (d.pins[u.id] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
+        if (d.mode === "live" && Object.keys(d.scores).length)
+          archive();
+        Object.assign(d, { mode: a.p_mode, round: d.round + 1, scores: {}, confirmed: {} });
+        return { ok: true };
+      },
+      admin_fill_demo() {
+        const u = need(MANAGE);
+        if (d.mode !== "demo") fail("LIVE");
+        const r = () => d.criteria.map(c => Math.round(c.max * (1 + Math.random())) / 2);
+        d.users.filter(x => x.role === "judge").forEach(j => d.teams.forEach(t => d.scores[j.id + ":" + t.id] = r()));
+        return results(u);
+      },
+      admin_unlock() { const u = need(MANAGE); delete d.confirmed[a.p_judge]; return results(u); },
+      admin_history() { need(MANAGE); return d.history; },
+      history_delete() {
+        const u = need(MANAGE);
+        if (d.pins[u.id] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
+        d.history = d.history.filter(h => h.id !== a.p_id);
+        return { ok: true };
+      },
+      admin_new_event() {
+        const u = need(MANAGE);
+        if (!a.p_title.trim()) fail("NAME");
+        if (!(Number.isInteger(a.p_year) && a.p_year >= 2500 && a.p_year <= 2700)) fail("YEAR");
+        if (d.pins[u.id] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
+        const saved = d.mode === "live" && Object.keys(d.scores).length > 0;
+        if (saved) archive();
+        Object.assign(d, { mode: "demo", round: d.round + 1, scores: {}, confirmed: {}, title: a.p_title.trim(), detail: a.p_detail.trim(), year: a.p_year });
+        if (a.p_clear_teams) d.teams = [{ id: d.next++, name: "ทีมที่ 1" }, { id: d.next++, name: "ทีมที่ 2" }];
+        if (a.p_clear_judges) d.users.filter(x => x.role === "judge").forEach((x, i) => { x.name = "กรรมการ " + (i + 1); delete d.pins[x.id]; });
+        return { ok: true, saved };
+      },
+      member_save() {
+        const u = need(MANAGE), n = a.p_name.trim();
+        if (!n) fail("NAME");
+        if (a.p_id) (d.users.find(x => x.id === a.p_id) || fail("MEMBER")).name = n;
+        else {
+          if (d.mode === "live") fail("LIVE");
+          d.users.splice(d.users.findLastIndex(x => x.role === "judge") + 1, 0, { id: "judge-" + d.next++, name: n, role: "judge" });
+        }
+        return results(u);
+      },
+      member_delete() {
+        const u = need(MANAGE), judges = d.users.filter(x => x.role === "judge");
+        if (d.mode === "live") fail("LIVE");
+        if (!judges.some(x => x.id === a.p_id)) fail("MEMBER");
+        if (judges.length < 2) fail("COUNT");
+        d.users = d.users.filter(x => x.id !== a.p_id);
+        for (const k in d.scores) if (k.split(":")[0] === a.p_id) delete d.scores[k];
+        return results(u);
+      },
+      member_pin() {
+        const u = need(MANAGE);
+        if (d.pins[u.id] !== a.p_pin) return { ok: false, error: "BAD_PIN" };
+        if (a.p_id !== u.id && d.users.find(x => x.id === a.p_id)?.role !== "judge" && u.role !== "super") fail("PIN_OWN");
+        const pin = String(Math.floor(Math.random() * 1e6)).padStart(6, "0");
+        d.pins[a.p_id] = pin;
+        for (const t in d.tokens) if (d.tokens[t] === a.p_id && t !== a.p_token) delete d.tokens[t];
+        return { ok: true, pin };
+      },
+      admin_setup() {
+        const u = need(MANAGE), c = a.p_config, ids = l => l.map(x => String(x.id)).sort().join();
+        if (![c.title, ...[...c.criteria, ...c.teams].map(x => x.name)].every(n => n.trim())) fail("NAME");
+        if (!c.criteria.length || !c.teams.length) fail("COUNT");
+        if (!c.criteria.every(x => Number.isInteger(x.max) && x.max >= 1 && x.max <= 100)) fail("MAX");
+        const changed = c.criteria.map(x => x.max).join() !== d.criteria.map(x => x.max).join()
+          || ids(c.teams) !== ids(d.teams);
+        if (changed && d.mode === "live") fail("LIVE");
+        if (changed) Object.assign(d, { scores: {}, confirmed: {}, round: d.round + 1 });
+        if (c.year) d.year = c.year;
+        d.title = c.title.trim(); d.detail = c.detail.trim();
+        d.criteria = c.criteria.map(x => ({ name: x.name.trim(), max: x.max }));
+        d.teams = c.teams.map(x => ({ id: x.id || d.next++, name: x.name.trim() }));
+        return results(u);
+      },
+    };
+    const out = structuredClone(H[fn]());
+    save(d);
+    return out;
+  };
+})();
+</script>
+<!-- ========== ตัวแอป ========== -->
+<script>
+{
+const CFG = window.VOTE_CONFIG || {};
+CFG.apiUrl = (CFG.apiUrl || "").trim();
+const REAL = !!CFG.apiUrl;
+const app = document.getElementById("app"), dlg = document.getElementById("dlg"), toastEl = document.getElementById("toast");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+// ชื่อทีม: ให้ข้อความในวงเล็บขึ้นบรรทัดใหม่ทั้งก้อน ไม่ตัดกลางคำ
+const tname = s => esc(s).replace(/\([^()]{1,40}\)/g, '<span class="keep">$&</span>');
+const fmt = n => String(Math.round(n * 10) / 10);
+const sum = a => a.reduce((x, y) => x + y, 0);
+const r1 = n => Math.round(n * 10) / 10;
+
+// ---------- ที่เก็บในเครื่อง (การเข้าสู่ระบบ และคะแนนที่ยังไม่ได้กดบันทึก) ----------
+const mem = {};
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("dreamjob-" + k)); } catch { return mem[k] ?? null; } },
+  set(k, v) {
+    mem[k] = v;
+    try { v == null ? localStorage.removeItem("dreamjob-" + k) : localStorage.setItem("dreamjob-" + k, JSON.stringify(v)); } catch {}
+  },
+};
+
+// ---------- เรียกฐานข้อมูล ----------
+const ERR = {
+  NET: "เชื่อมต่อไม่ได้ ตรวจสัญญาณเน็ตแล้วลองอีกครั้ง",
+  SETUP: "เรียก Google Sheet ไม่ได้ ให้ผู้ดูแลระบบตรวจ apiUrl ด้านบนของ index.html และตั้ง Who has access เป็น Anyone",
+  BAD_PIN: "PIN ไม่ถูกต้อง", LOCKED: "ใส่ PIN ผิดหลายครั้ง รอ 2 นาทีแล้วลองใหม่",
+  SESSION: "กรุณาเข้าสู่ระบบใหม่", FORBIDDEN: "บัญชีนี้ไม่มีสิทธิ์ใช้หน้านี้",
+  ROUND: "มีการเริ่มรอบใหม่หรือเปลี่ยนการตั้งค่า โหลดข้อมูลล่าสุดให้แล้ว",
+  CONFIRMED: "ยืนยันผลไปแล้ว แก้ไขไม่ได้", INCOMPLETE: "ยังให้คะแนนไม่ครบทุกทีม", SCORE: "คะแนนไม่ถูกต้อง",
+  BUSY: "ระบบกำลังบันทึกของคนอื่นอยู่ ลองอีกครั้ง", MEMBER: "ไม่พบสมาชิกคนนี้แล้ว",
+  PUBLIC_SHEET: "ยังเริ่มงานจริงไม่ได้ เพราะใครมีลิงก์ก็เปิด Google Sheet ได้ ให้เปลี่ยนการแชร์เป็น จำกัด ก่อน",
+  PIN_OWN: "บัญชีนี้ต้องเปลี่ยน PIN เอง หรือให้แอดมินระบบเปลี่ยนให้",
+  YEAR: "ใส่ปี พ.ศ. เป็นตัวเลข 4 หลัก เช่น 2570",
+  LIVE: "อยู่ในงานจริง แก้ได้เฉพาะชื่อเท่านั้น", NAME: "กรอกชื่อให้ครบทุกช่อง (ไม่เกิน 80 ตัวอักษร)",
+  COUNT: "ต้องมีอย่างน้อย 1 รายการในแต่ละหมวด หรือมีรายการมากเกินไป", MAX: "คะแนนเต็มต้องเป็นจำนวนเต็ม 1-100",
+};
+const say = e => ERR[e.message] || "เกิดข้อผิดพลาด ลองอีกครั้ง";
+// ป๊อปอัประหว่างรอ แสดงทุกครั้งที่ผู้ใช้กดแล้วต้องรอ ยกเว้นการอัปเดตเบื้องหลัง (quiet)
+const WAIT = {
+  login: "กำลังเข้าสู่ระบบ", logout: "กำลังออกจากระบบ", vote_save: "กำลังบันทึกคะแนน", vote_confirm: "กำลังยืนยันผลโหวต",
+  admin_fill_demo: "กำลังเติมคะแนนตัวอย่าง", admin_reset: "กำลังล้างคะแนน", admin_new_event: "กำลังล้างข้อมูลและเตรียมปีใหม่",
+  admin_unlock: "กำลังปลดล็อก", admin_setup: "กำลังบันทึกการตั้งค่า", member_save: "กำลังบันทึกสมาชิก",
+  member_delete: "กำลังลบสมาชิก", member_pin: "กำลังออก PIN", history_delete: "กำลังลบผล",
+};
+const busy = document.getElementById("busy");
+let waiting = 0, hideT, slowT;
+function showBusy(fn) {
+  waiting++;
+  clearTimeout(hideT);
+  busy.querySelector("b").textContent = (WAIT[fn] || "กำลังโหลดข้อมูล") + "…";
+  if (busy.open) return;
+  busy.querySelector("p").textContent = "กรุณารอสักครู่";
+  busy.showModal();
+  slowT = setTimeout(() => busy.querySelector("p").textContent = "ใช้เวลานานกว่าปกติ กรุณาอย่าปิดหน้านี้", 8000);
+}
+function closeBusy() { clearTimeout(hideT); clearTimeout(slowT); if (busy.open) busy.close(); }
+// รอสั้นๆ ก่อนปิด เพื่อไม่ให้กะพริบเมื่อมีคำขอต่อเนื่องกัน
+function hideBusy() { if (--waiting === 0) hideT = setTimeout(closeBusy, 150); }
+busy.addEventListener("cancel", e => e.preventDefault());
+// บางเบราว์เซอร์ปิดกล่องได้เมื่อกดย้อนกลับซ้ำ ให้เปิดคืนถ้ายังทำงานไม่เสร็จ
+busy.addEventListener("close", () => { if (waiting > 0 && !dlg.open) busy.showModal(); });
+
+async function api(fn, args = {}, quiet = false) {
+  if (quiet) return send(fn, args);
+  showBusy(fn);
+  try { return await send(fn, args); } finally { hideBusy(); }
+}
+async function send(fn, args) {
+  if (!REAL) { await new Promise(r => setTimeout(r, 500)); return window.demoApi(fn, args); }
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+  try {
+    let res, text;
+    try {
+      // text/plain ทำให้เบราว์เซอร์ไม่ส่ง preflight ซึ่ง Apps Script ไม่รองรับ
+      res = await fetch(CFG.apiUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ fn, args }), signal: ctl.signal });
+      text = await res.text();
+    } catch { throw new Error("NET"); }
+    let body;
+    try { body = JSON.parse(text); } catch { throw new Error("SETUP"); }
+    if (!body.ok) throw new Error(body.error);
+    return body.data;
+  } finally { clearTimeout(timer); }
+}
+
+let me = store.get("me");       // {token, id, role, name}
+let data = null, people = null, history_ = null, setup = null, offline = false, seq = 0;
+const call = (fn, args, quiet) => api(fn, { p_token: me?.token, ...args }, quiet);
+
+// ---------- ส่วนประกอบหน้าจอ ----------
+let tt;
+function toast(msg, bad) {
+  toastEl.textContent = msg; toastEl.className = "show" + (bad ? " bad" : "");
+  clearTimeout(tt); tt = setTimeout(() => toastEl.className = "", 3500);
+}
+// กล่องยืนยัน คืน true/false หรือ PIN เมื่อ pin = true
+function ask({ title, text, ok = "ยืนยัน", pin, only }) {
+  closeBusy();
+  return new Promise(done => {
+    dlg.innerHTML = `<form><h2>${esc(title)}</h2><div>${text}</div>
+      ${pin ? `<input class="pin" id="dpin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN ของคุณ" placeholder="••••••">` : ""}
+      <div class="pair">${only ? "" : `<button type="button" class="btn alt" id="dno">ยกเลิก</button>`}<button class="btn">${esc(ok)}</button></div></form>`;
+    let out = false;
+    dlg.onclose = () => { dlg.innerHTML = ""; done(out); };
+    dlg.querySelector("#dno")?.addEventListener("click", () => dlg.close());
+    dlg.querySelector("form").onsubmit = e => {
+      e.preventDefault();
+      if (pin) { const v = dlg.querySelector("#dpin").value; if (!/^\d{6}$/.test(v)) return dlg.querySelector("#dpin").focus(); out = v; }
+      else out = true;
+      dlg.close();
+    };
+    dlg.showModal();
+  });
+}
+const oldApi = () => REAL && me?.role !== "judge" && (data || people) && !((data || people).api >= 2);
+const modeBar = () =>
+  (oldApi() ? `<div class="mode off">หลังบ้านยังเป็นเวอร์ชันเก่า ให้วาง Code.gs ใหม่ รัน install แล้ว Deploy เป็น New version</div>` : "") +
+  (offline ? `<div class="mode off">ขาดการเชื่อมต่อ กำลังลองใหม่…</div>` : "") +
+  (!REAL ? `<div class="mode">ตัวอย่างในเครื่องนี้ ยังไม่ได้เชื่อมฐานข้อมูล</div>`
+    : (data || people)?.mode === "demo" ? `<div class="mode">โหมดทดลอง คะแนนจะถูกล้างก่อนเริ่มงานจริง</div>` : "");
+const head = (title, sub, back) => `<header><div>${back ? `<button data-go="">‹ รายชื่อทีม</button>` : ""}
+  <h1>${esc(title)}<small>${esc(sub)}</small></h1>${back ? "" : `<button data-act="logout">ออก</button>`}</div></header>`;
+
+function fireworks() {
+  const burst = (x, y, r, n, c, w) => Array.from({ length: n }, (_, i) => {
+    const a = i / n * Math.PI * 2, k = i % 2 ? 1 : .72, p = q => `${(x + Math.cos(a) * r * q).toFixed(1)} ${(y + Math.sin(a) * r * q).toFixed(1)}`;
+    return `<path d="M${p(.25)}L${p(k * .88)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/><circle cx="${p(k).split(" ")[0]}" cy="${p(k).split(" ")[1]}" r="${w * 1.1}" fill="${c}"/>`;
+  }).join("");
+  const flags = Array.from({ length: 22 }, (_, i) => {
+    const x = i * 40 - 20, y = t => 12 + 26 * Math.sin(Math.PI * (((t + 800) % 400) / 400));
+    return `<path d="M${x} ${y(x)}L${x + 32} ${y(x + 32)}L${x + 16} ${y(x + 16) + 32}Z" fill="${["#ffc94d", "#fff", "#7a0a20", "#ff8d8a"][i % 4]}"/>`;
+  }).join("");
+  return `<svg viewBox="0 0 800 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    ${burst(400, 158, 88, 28, "#ffc94d", 4)}${burst(265, 120, 52, 20, "#ffb3ad", 3)}${burst(545, 112, 58, 20, "#fff", 3)}
+    ${burst(110, 170, 74, 24, "#ffc94d", 3.5)}${burst(695, 180, 70, 24, "#ffb3ad", 3.5)}${flags}</svg>`;
+}
+
+// ---------- เข้าสู่ระบบ ----------
+let pick = null;
+function viewLogin(err = "") {
+  const u = people.users.find(x => x.id === pick);
+  const btn = role => people.users.filter(x => x.role === role)
+    .map(x => `<button data-pick="${esc(x.id)}" class="${role === "judge" ? "" : "adm"}">${esc(x.name)}</button>`).join("");
+  app.innerHTML = `${modeBar()}<div class="login"><div class="sky">${fireworks()}</div><main>
+    <h1>${esc(people.title)}</h1><p class="sub">${esc(people.detail)}</p>
+    ${u ? `<form class="pinbox" id="lf"><h2>${esc(u.name)}</h2>
+      <input class="pin" id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN 6 หลัก" placeholder="••••••">
+      <p class="err" role="alert">${esc(err)}</p><button class="btn">เข้าสู่ระบบ</button>
+      <p class="hint">${REAL ? "ใส่ PIN 6 หลักที่ได้รับ" : "PIN ตัวอย่าง: ผู้บริหาร 111111 / 222222 / 333333, พี่น้ำ 444444, พี่อุ๋ย 555555, แอดมินระบบ 666666"}</p>
+      <button type="button" class="btn alt" data-pick="">เลือกชื่ออื่น</button></form>`
+    : `<h2>กรรมการผู้ให้คะแนน</h2><div class="who">${btn("judge")}</div><h2>ผู้ดูผลคะแนน</h2><div class="who">${btn("admin")}</div>${btn("super") && `<h2>ผู้ดูแลระบบ</h2><div class="who">${btn("super")}</div>`}`}
+  </main></div>`;
+  const f = document.getElementById("lf");
+  if (!f) return;
+  const pin = document.getElementById("pin");
+  pin.focus();
+  let busy = false;
+  const go = async () => {
+    if (busy || !/^\d{6}$/.test(pin.value)) return;
+    busy = true;
+    try {
+      const r = await api("login", { p_user: pick, p_pin: pin.value });
+      if (!r.ok) return viewLogin(ERR[r.error]);
+      me = { token: r.token, id: r.id, role: r.role, name: r.name };
+      store.set("me", me); pick = null; data = null; location.hash = "";
+      await refresh(true);
+    } catch (e) { viewLogin(say(e)); }
+  };
+  f.onsubmit = e => { e.preventDefault(); go(); };
+  pin.oninput = () => { pin.value = pin.value.replace(/\D/g, ""); if (pin.value.length === 6) go(); };
+}
+
+// ---------- กรรมการ ----------
+const dkey = id => `draft-${me.id}-${data.round}-${id}`;
+const full = () => sum(data.criteria.map(c => c.max));
+
+function viewTeams() {
+  const done = data.teams.filter(t => t.scores).length, n = data.teams.length;
+  app.innerHTML = head(data.name, data.title) + modeBar() + `<div class="wrap">
+    <div class="lead"><h2>เลือกทีมที่จะให้คะแนน</h2><span class="num">${done}/${n} ทีม</span></div>
+    <div class="bar"><i style="width:${done / n * 100}%"></i></div>
+    ${data.confirmed ? `<div class="note ok"><b>ยืนยันผลเรียบร้อยแล้ว ขอบคุณครับ</b><br>กดชื่อทีมเพื่อดูคะแนนที่ท่านให้ไว้ได้</div>` : ""}
+    <ul class="teams">${data.teams.map((t, i) => {
+      const draft = !data.confirmed && store.get(dkey(t.id));
+      const tag = draft ? ["warn", "ยังไม่ได้บันทึก"] : t.scores ? ["ok", "โหวตแล้ว"] : ["", "ยังไม่โหวต"];
+      return `<li><button class="team ${t.scores ? "done" : ""}" data-go="team-${t.id}"><span class="no num">${i + 1}</span>
+        <b>${tname(t.name)}</b><span class="tag ${tag[0]}">${tag[1]}</span></button></li>`; }).join("")}</ul>
+    ${data.confirmed ? "" : done === n
+      ? `<button class="btn" data-act="confirm">ยืนยันผลโหวตทั้งหมด</button><p class="hint">หลังยืนยันแล้วจะแก้คะแนนไม่ได้</p>`
+      : `<p class="hint">ให้คะแนนครบทุกทีมแล้ว ปุ่มยืนยันผลจะปรากฏตรงนี้</p>`}
+  </div>`;
+}
+
+// แปลงข้อความเป็นคะแนน: รับเลขไทย จุลภาค ทศนิยม 1 ตำแหน่ง
+const clean = s => s.replace(/[๐-๙]/g, c => c.charCodeAt(0) - 0xe50).replace(",", ".").trim();
+
+function viewForm(id) {
+  const i = data.teams.findIndex(t => t.id === id), t = data.teams[i], lock = data.confirmed;
+  if (!t) { location.hash = ""; return viewTeams(); }
+  let vals = (!lock && store.get(dkey(id))) || (t.scores ? t.scores.map(fmt) : data.criteria.map(() => ""));
+  if (vals.length !== data.criteria.length) vals = data.criteria.map(() => "");
+  const dis = lock ? "disabled" : "";
+  app.innerHTML = head(`ทีมที่ ${i + 1}`, data.name, true) + modeBar() + `<div class="wrap">
+    <h2 style="font-size:26px;margin-bottom:4px">${tname(t.name)}</h2>
+    <p class="muted" style="margin-bottom:16px">${lock ? "ยืนยันผลแล้ว ดูได้อย่างเดียว" : "แตะตัวเลข หรือพิมพ์คะแนนเอง ใส่ทศนิยมได้ 1 ตำแหน่ง"}</p>
+    ${data.criteria.map((c, k) => `<div class="crit" data-k="${k}"><div class="row">
+      <label for="c${k}">${k + 1}. ${esc(c.name)}<small>เต็ม ${c.max} คะแนน</small></label>
+      <button class="step" data-d="-0.5" ${dis} aria-label="ลด ${esc(c.name)} ครึ่งคะแนน">−</button>
+      <input id="c${k}" inputmode="decimal" autocomplete="off" ${dis} placeholder="–">
+      <button class="step" data-d="0.5" ${dis} aria-label="เพิ่ม ${esc(c.name)} ครึ่งคะแนน">+</button></div>
+      ${c.max <= 10 ? `<div class="chips">${Array.from({ length: c.max + 1 }, (_, v) => `<button data-v="${v}" ${dis} aria-label="${esc(c.name)} ${v} คะแนน">${v}</button>`).join("")}</div>` : ""}
+      <p class="msg" role="alert"></p></div>`).join("")}
+    <div class="sum"><div class="tot"><b>คะแนนที่ท่านให้ทีมนี้</b><span class="num"><span id="tot"></span> <small>/ ${full()}</small></span></div>
+    ${lock ? "" : `<div class="pair"><button class="btn alt" id="save">บันทึก</button><button class="btn" id="next">บันทึก / ทีมถัดไป</button></div>`}</div></div>`;
+
+  const cards = [...app.querySelectorAll(".crit")];
+  const paint = () => {
+    cards.forEach((el, k) => {
+      const inp = el.querySelector("input");
+      if (inp.value !== vals[k]) inp.value = vals[k];
+      el.querySelectorAll(".chips button").forEach(b => {
+        const on = vals[k] !== "" && +b.dataset.v === Math.floor(+vals[k]);
+        b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+      });
+    });
+    document.getElementById("tot").textContent = fmt(sum(vals.map(Number)));
+  };
+  const set = (k, v) => { vals[k] = v; msg(k, ""); store.set(dkey(id), vals); paint(); };
+  const msg = (k, m) => { cards[k].querySelector(".msg").textContent = m; cards[k].querySelector("input").classList.toggle("bad", !!m); };
+  paint();
+  if (lock) return;
+  cards.forEach((el, k) => {
+    const max = data.criteria[k].max, inp = el.querySelector("input");
+    inp.oninput = () => {
+      const s = clean(inp.value);
+      if (!/^(\d{1,3}(\.\d?)?)?$/.test(s) || +s > max) {
+        inp.value = vals[k];
+        return msg(k, `ใส่ได้ 0 ถึง ${max} ทศนิยมไม่เกิน 1 ตำแหน่ง`);
+      }
+      inp.value = s; set(k, s);
+    };
+    inp.onblur = () => { if (vals[k] !== "" && vals[k] !== fmt(+vals[k])) set(k, fmt(+vals[k])); };
+    el.onclick = e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.v) set(k, b.dataset.v);
+      else set(k, fmt(Math.min(max, Math.max(0, Number(vals[k]) + Number(b.dataset.d)))));
+    };
+  });
+  const btns = [document.getElementById("save"), document.getElementById("next")];
+  const save = async next => {
+    const miss = vals.findIndex(v => v === "");
+    if (miss >= 0) {
+      vals.forEach((v, k) => v === "" && msg(k, "ยังไม่ได้ให้คะแนนหัวข้อนี้"));
+      return cards[miss].scrollIntoView({ block: "center" });
+    }
+    btns.forEach(b => b.disabled = true);
+    seq++;
+    try {
+      const key = dkey(id);
+      data = await call("vote_save", { p_round: data.round, p_team: id, p_scores: vals.map(Number) });
+      store.set(key, null);
+      const n = data.teams.length, order = data.teams.map((_, j) => data.teams[(i + 1 + j) % n]);
+      const to = next && order.find(x => !x.scores);
+      toast(next && !to ? "บันทึกแล้ว ให้คะแนนครบทุกทีมแล้ว" : "บันทึกคะแนนแล้ว");
+      go(to ? "team-" + to.id : "");
+    } catch (e) { btns.forEach(b => b.disabled = false); problem(e); }
+  };
+  btns[0].onclick = () => save(false);
+  btns[1].onclick = () => save(true);
+}
+
+async function confirmVotes() {
+  if (data.teams.some(t => store.get(dkey(t.id)))) return toast("มีทีมที่แก้คะแนนไว้แต่ยังไม่ได้กดบันทึก", true);
+  if (!await ask({ title: "ยืนยันผลโหวตทั้งหมด?", text: "หลังยืนยันแล้วจะแก้ไขคะแนนไม่ได้", ok: "ยืนยันผล" })) return;
+  try { data = await call("vote_confirm", { p_round: data.round }); render(); } catch (e) { problem(e); }
+}
+
+// ---------- ผลคะแนน ----------
+function board(d) {
+  const get = (j, t) => d.scores.find(s => s.judge === j.id && s.team === t.id)?.scores || null;
+  const rows = d.teams.map((t, i) => {
+    const by = d.judges.map(j => get(j, t));
+    return { id: t.id, no: i + 1, name: t.name, by, voted: by.filter(Boolean).length, total: r1(sum(by.map(s => s ? sum(s) : 0))) };
+  }).sort((a, b) => !!b.voted - !!a.voted || b.total - a.total || a.no - b.no);
+  rows.forEach(r => {
+    r.rank = r.voted ? 1 + rows.filter(x => x.voted && x.total > r.total).length : null;
+    r.tie = r.voted && rows.some(x => x !== r && x.voted && x.total === r.total);
+  });
+  const per = sum(d.criteria.map(c => c.max));
+  return { rows, per, max: per * d.judges.length, final: d.judges.every(j => j.confirmed) };
+}
+
+function boardHtml(d, open = new Set()) {
+  const b = board(d), jt = s => s ? fmt(sum(s)) : "–";
+  return `<div class="ranks">${b.rows.map(r => `<details class="rank ${r.rank === 1 ? "first" : ""}" data-id="${r.id}" ${open.has(String(r.id)) ? "open" : ""}><summary>
+      <span class="pos num">${r.rank ?? "–"}</span>
+      <div><h3>${tname(r.name)}</h3>${r.tie ? `<span class="tag warn">คะแนนเท่ากัน</span> ` : ""}${r.voted < d.judges.length ? `<span class="tag">โหวตแล้ว ${r.voted}/${d.judges.length} ท่าน</span>` : ""}</div>
+      <span class="pts num">${fmt(r.total)}<small> / ${b.max}</small></span>
+      <div class="bar"><i style="width:${r.total / b.max * 100}%"></i></div>
+      <div class="by">${d.judges.map((j, k) => `<span>${esc(j.name)} <b>${jt(r.by[k])}</b></span>`).join("")}</div></summary>
+      <div class="scroll"><table><tr><th>หัวข้อ</th>${d.judges.map(j => `<th>${esc(j.name)}</th>`).join("")}<th>รวม</th></tr>
+      ${d.criteria.map((c, k) => `<tr><td>${esc(c.name)}</td>${r.by.map(s => `<td>${s ? fmt(s[k]) : "–"}</td>`).join("")}<td><b>${fmt(sum(r.by.map(s => s ? s[k] : 0)))}</b></td></tr>`).join("")}
+      </table></div></details>`).join("")}</div>
+    <div class="printonly"><h1>${esc(d.title)}</h1><p>${esc(d.detail)}</p>
+      <p><b>${d.mode === "demo" ? "ข้อมูลทดลอง ไม่ใช่ผลจริง" : b.final ? "ผลสมบูรณ์ กรรมการยืนยันครบทุกท่าน" : "ผลยังไม่สมบูรณ์ กรรมการยืนยันไม่ครบ"}</b></p>
+      <table><tr><th>อันดับ</th><th style="text-align:left">ทีม</th>${d.judges.map(j => `<th>${esc(j.name)}</th>`).join("")}<th>รวม (${b.max})</th></tr>
+      ${b.rows.map(r => `<tr><td>${r.rank ?? "–"}</td><td style="text-align:left">${esc(r.name)}</td>${r.by.map(s => `<td>${jt(s)}</td>`).join("")}<td><b>${fmt(r.total)}</b></td></tr>`).join("")}</table>
+      <div class="sign">${d.judges.map(j => `<div>ลงชื่อ ....................................<br>${esc(j.name)}</div>`).join("")}</div></div>`;
+}
+const tools = `<div class="pair noprint" style="margin:20px 0"><button class="btn" data-act="csv">ดาวน์โหลด Excel (CSV)</button>${window.claude ? "" : `<button class="btn alt" data-act="print">พิมพ์สรุปผล</button>`}</div>`;
+
+function viewResults() {
+  const b = board(data), n = data.teams.length;
+  const open = new Set([...app.querySelectorAll("details[open]")].map(x => x.dataset.id));
+  app.innerHTML = adminTop("") + `<div class="wrap">
+    <div class="noprint"><h2 class="sec" style="margin-top:0">ความคืบหน้าของกรรมการ</h2><div class="judges">${data.judges.map(j => {
+      const c = data.progress ? data.progress[j.id] : data.scores.filter(s => s.judge === j.id).length;
+      return `<div class="judge"><b>${esc(j.name)}</b> <span class="tag ${j.confirmed ? "ok" : ""}">${j.confirmed ? "ยืนยันแล้ว" : c + "/" + n + " ทีม"}</span>
+        <div class="bar"><i style="width:${c / n * 100}%"></i></div>${j.confirmed ? `<button data-unlock="${esc(j.id)}">ปลดล็อกให้แก้ไข</button>` : ""}</div>`; }).join("")}</div>
+    <div class="lead"><h2>อันดับคะแนน</h2><span class="tag ${b.final ? "ok" : "warn"}">${b.final ? "ผลสมบูรณ์" : "ผลยังไม่สมบูรณ์"}</span></div>
+    <p class="muted" style="margin-bottom:12px">อัปเดตอัตโนมัติทุก 5 วินาที แตะที่ทีมเพื่อดูคะแนนแยกหัวข้อ</p></div>
+    ${boardHtml(data, open)}${tools}</div>`;
+}
+const adminTop = tab => head(data.name, data.title) + modeBar() + `<nav><div>${[["", "ผลคะแนน"], ["members", "สมาชิก"], ["setup", "ตั้งค่างาน"], ["history", "สถิติรายปี"]]
+  .map(([h, t]) => `<a href="#${h}" data-go="${h}" class="${h === tab || (tab === "newyear" && h === "setup") ? "on" : ""}">${t}</a>`).join("")}</div></nav>`;
+
+// ---------- ตั้งค่างาน ----------
+function viewSetup() {
+  const live = data.mode === "live";
+  setup ??= structuredClone({ year: data.year, title: data.title, detail: data.detail, criteria: data.criteria, teams: data.teams });
+  const rows = (kind, extra) => setup[kind].map((x, i) => `<div data-kind="${kind}" data-i="${i}">
+    <input class="txt" data-f="name" maxlength="80" value="${esc(x.name)}" aria-label="ชื่อรายการที่ ${i + 1}">${extra ? extra(x) : ""}
+    ${live ? "" : `<button data-del aria-label="ลบ ${esc(x.name)}">ลบ</button>`}</div>`).join("");
+  const add = (kind, label) => live ? "" : `<button class="btn alt small" data-add="${kind}">+ ${label}</button>`;
+  app.innerHTML = adminTop("setup") + `<div class="wrap">
+    <h2 class="sec" style="margin-top:0">สถานะงาน: ${live ? "งานจริง" : "โหมดทดลอง"}</h2>
+    ${live ? `<p style="margin-bottom:12px">เมื่อประกาศผลแล้ว กดปุ่มนี้เพื่อเก็บผลลงสถิติรายปี ล้างข้อมูล และใส่ข้อความของงานถัดไป</p>
+      <button class="btn alt" data-go="newyear">จบงานและเตรียมงานปีถัดไป</button>`
+    : `<p style="margin-bottom:12px">ทดลองได้เต็มที่ ก่อนเริ่มประกวดให้กดเริ่มงานจริง คะแนนทดลองจะถูกล้างทั้งหมด</p>
+      <div class="pair"><button class="btn alt" data-act="fill">เติมคะแนนตัวอย่าง</button><button class="btn alt" data-act="clear">ล้างคะแนนทดลอง</button><button class="btn" data-act="start">ล้างคะแนนและเริ่มงานจริง</button><button class="btn alt" data-go="newyear">ล้างข้อมูล เตรียมงานปีถัดไป</button></div>`}
+    <h2 class="sec">ข้อมูลงาน</h2>
+    ${live ? `<p class="muted" style="margin-bottom:10px">ระหว่างงานจริงแก้ได้เฉพาะชื่อ เพิ่มหรือลบรายการไม่ได้</p>` : `<p class="muted" style="margin-bottom:10px">ถ้าเพิ่มหรือลบรายการ หรือเปลี่ยนคะแนนเต็ม คะแนนทดลองจะถูกล้าง</p>`}
+    <label class="field">ปี พ.ศ. (ใช้ในสถิติรายปี)<input class="txt" id="syear" inputmode="numeric" maxlength="4" value="${esc(setup.year ?? "")}"></label>
+    <label class="field">ชื่องาน<input class="txt" id="stitle" maxlength="150" value="${esc(setup.title)}"></label>
+    <label class="field">รายละเอียด / วันที่จัดงาน<input class="txt" id="sdetail" maxlength="150" value="${esc(setup.detail)}"></label>
+    <h2 class="sec">ทีมที่เข้าประกวด (${setup.teams.length})</h2><div class="rows">${rows("teams")}</div>${add("teams", "เพิ่มทีม")}
+    <h2 class="sec">หัวข้อให้คะแนน และคะแนนเต็ม</h2><div class="rows">${rows("criteria", x => `<input class="txt max" data-f="max" inputmode="numeric" maxlength="3" value="${esc(x.max)}" aria-label="คะแนนเต็ม" ${live ? "disabled" : ""}>`)}</div>${add("criteria", "เพิ่มหัวข้อ")}
+    <button class="btn" data-act="savesetup" style="margin-top:28px">บันทึกการตั้งค่า</button></div>`;
+}
+app.addEventListener("input", e => {
+  if (!setup) return;
+  if (e.target.id === "syear") setup.year = e.target.value;
+  if (e.target.id === "stitle") setup.title = e.target.value;
+  if (e.target.id === "sdetail") setup.detail = e.target.value;
+  const r = e.target.closest("[data-kind]");
+  if (r) setup[r.dataset.kind][r.dataset.i][e.target.dataset.f] = e.target.value;
+});
+// ---------- สมาชิก ----------
+function viewMembers() {
+  const live = data.mode === "live";
+  const row = m => `<div data-member="${esc(m.id)}"><input class="txt" maxlength="80" value="${esc(m.name)}" aria-label="ชื่อสมาชิก">
+    <button data-m="save">บันทึกชื่อ</button>${m.role === "judge" || m.id === me.id || me.role === "super" ? `<button data-m="pin">${m.has_pin ? "เปลี่ยน PIN" : "ออก PIN"}</button>` : ""}
+    ${m.role === "judge" && !live ? `<button data-m="del">ลบ</button>` : ""}</div>`;
+  const list = r => data.members.filter(m => m.role === r).map(row).join("");
+  app.innerHTML = adminTop("members") + `<div class="wrap">
+    <h2 class="sec" style="margin-top:0">กรรมการผู้ให้คะแนน (${data.judges.length})</h2>
+    <p class="muted" style="margin-bottom:10px">${live ? "ระหว่างงานจริงแก้ชื่อและเปลี่ยน PIN ได้ แต่เพิ่มหรือลบไม่ได้" : "เห็นเฉพาะหน้าโหวต ลบกรรมการแล้วคะแนนทดลองของท่านนั้นจะหายไปด้วย"}</p>
+    <div class="rows members">${list("judge")}</div>
+    ${live ? "" : `<div class="rows members"><div data-member=""><input class="txt" id="newname" maxlength="80" placeholder="ชื่อกรรมการใหม่" aria-label="ชื่อกรรมการใหม่"><button data-m="save">+ เพิ่มกรรมการ</button></div></div>`}
+    <h2 class="sec">ผู้ดูผลคะแนน</h2>
+    <p class="muted" style="margin-bottom:10px">เห็นผลคะแนนและจัดการงานได้ เปลี่ยน PIN ของตัวเองได้</p>
+    <div class="rows members">${list("admin")}</div>
+    ${list("super") && `<h2 class="sec">แอดมินระบบ</h2>
+    <p class="muted" style="margin-bottom:10px">เห็นผลคะแนนและจัดการได้ทุกอย่าง รวมถึงเปลี่ยน PIN ให้ทุกคน</p>
+    <div class="rows members">${list("super")}</div>
+`}</div>`;
+}
+async function memberAction(kind, el) {
+  const id = el.dataset.member, name = el.querySelector("input").value.trim(), m = data.members.find(x => x.id === id);
+  if (kind === "save") {
+    if (!name) return toast("กรอกชื่อก่อน", true);
+    data = await call("member_save", { p_id: id || null, p_name: name });
+    toast(id ? "บันทึกชื่อแล้ว" : "เพิ่มกรรมการแล้ว กดออก PIN ให้ท่านได้เลย");
+    if (id === me.id) store.set("me", me = { ...me, name });
+  }
+  if (kind === "del") {
+    if (!await ask({ title: `ลบ ${m.name}?`, text: "กรรมการท่านนี้จะเข้าสู่ระบบไม่ได้อีก และคะแนนทดลองของท่านจะถูกลบ", ok: "ลบ" })) return;
+    data = await call("member_delete", { p_id: id }); toast("ลบแล้ว");
+  }
+  if (kind === "pin") {
+    const pin = await ask({ title: `ออก PIN ใหม่ให้ ${m.name}?`, text: "PIN เดิมจะใช้ไม่ได้ทันที และเครื่องอื่นที่เข้าระบบไว้ต้องเข้าใหม่<br><br>ใส่ PIN ปัจจุบันของคุณเพื่อยืนยัน", ok: "ออก PIN", pin: true });
+    if (!pin) return;
+    const r = await call("member_pin", { p_pin: pin, p_id: id });
+    if (!r.ok) return toast(ERR[r.error], true);
+    if (r.token) store.set("me", me = { ...me, token: r.token });
+    await ask({ title: `PIN ของ ${m.name}`, text: `<p class="bigpin num">${esc(r.pin)}</p>${REAL ? "เปิดดูย้อนหลังได้ที่แท็บ Users ใน Google Sheet" : "จดไว้ตอนนี้ ระบบจะไม่แสดงอีก"}`, ok: "ตกลง", only: true });
+    data = await call("results");
+  }
+  viewMembers();
+}
+
+// วางรายชื่อหลายบรรทัดในช่องทีม จะแยกเป็นหลายทีมให้
+app.addEventListener("paste", e => {
+  const r = e.target.closest?.('[data-kind="teams"]');
+  const lines = (e.clipboardData?.getData("text") || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!r || lines.length < 2 || data.mode === "live") return;
+  e.preventDefault();
+  setup.teams[r.dataset.i].name = lines[0];
+  setup.teams.splice(+r.dataset.i + 1, 0, ...lines.slice(1).map(name => ({ name })));
+  viewSetup();
+});
+
+// ---------- เตรียมงานปีถัดไป ----------
+async function viewNewYear() {
+  // ดึงข้อมูลล่าสุดก่อน เพื่อบอกให้ถูกว่ามีผลที่จะเก็บลงสถิติหรือไม่
+  app.innerHTML = adminTop("newyear") + `<p class="loading">กำลังโหลด…</p>`;
+  try { data = await call("results"); } catch (e) { return problem(e); }
+  if (route() !== "newyear") return;
+  const live = data.mode === "live", y = data.year + 1, voted = data.judges.some(j => (data.progress?.[j.id] || 0) > 0);
+  const wait = data.judges.filter(j => !j.confirmed).map(j => j.name);
+  app.innerHTML = adminTop("newyear") + `<div class="wrap">
+    <h2 class="sec" style="margin-top:0">เตรียมงานปีถัดไป</h2>
+    ${live && voted ? `<div class="note ok">ผลของปี ${data.year} จะถูกเก็บไว้ใน "สถิติรายปี" ก่อนล้างคะแนน</div>${wait.length ? `<div class="note"><b>ยังยืนยันผลไม่ครบ:</b> ${wait.map(esc).join(", ")} ถ้าทำต่อ ผลที่เก็บจะเป็นผลที่ยังไม่สมบูรณ์</div>` : ""}`
+      : `<div class="note">${live ? "งานจริงนี้ยังไม่มีคะแนน จึงไม่มีผลให้เก็บลงสถิติ" : "ตอนนี้อยู่ในโหมดทดลอง คะแนนทดลองจะถูกล้างและไม่เก็บลงสถิติ"}</div>`}
+    <label class="field">ปี พ.ศ.<input class="txt" id="nyear" inputmode="numeric" maxlength="4" value="${y}"></label>
+    <label class="field">ชื่องาน<input class="txt" id="ntitle" maxlength="150" value="${esc(data.title)}"></label>
+    <label class="field">รายละเอียด / วันที่จัดงาน<input class="txt" id="ndetail" maxlength="150" value="${esc(data.detail.replaceAll(data.year, y))}"></label>
+    <h2 class="sec">ล้างอะไรบ้าง</h2>
+    <label class="check"><input type="checkbox" checked disabled><span>คะแนนและการยืนยันผลทั้งหมด</span></label>
+    <label class="check"><input type="checkbox" id="nteams" checked><span>รายชื่อทีม (เริ่มใหม่ด้วยทีมที่ 1 และทีมที่ 2 แล้วแก้ในหน้าตั้งค่างาน)</span></label>
+    <label class="check"><input type="checkbox" id="njudges" checked><span>ชื่อกรรมการและ PIN เดิม (ออก PIN ใหม่ในหน้าสมาชิก)</span></label>
+    <p class="muted">หัวข้อให้คะแนน บัญชีแอดมิน และสถิติปีก่อนยังอยู่ครบ</p>
+    <div class="pair" style="margin-top:24px"><button class="btn alt" data-go="setup">ยกเลิก</button><button class="btn" data-act="newyear">ล้างข้อมูลและเริ่มปีใหม่</button></div></div>`;
+}
+async function startNewYear() {
+  const v = id => document.getElementById(id), year = Number(v("nyear").value), title = v("ntitle").value.trim(), detail = v("ndetail").value.trim();
+  if (!title) return toast("ใส่ชื่องานก่อน", true);
+  if (!(Number.isInteger(year) && year >= 2500 && year <= 2700)) return toast(ERR.YEAR, true);
+  const args = { p_year: year, p_title: title, p_detail: detail, p_clear_teams: v("nteams").checked, p_clear_judges: v("njudges").checked };
+  const pin = await ask({ title: `เริ่มเตรียมงานปี ${year}?`, text: "คะแนนและรายการที่เลือกจะถูกล้าง เรียกคืนไม่ได้ ยกเว้นผลงานจริงที่เก็บลงสถิติแล้ว<br><br>ใส่ PIN ของคุณเพื่อยืนยัน", ok: "ล้างข้อมูล", pin: true });
+  if (!pin) return;
+  const r = await call("admin_new_event", { ...args, p_pin: pin });
+  if (!r.ok) return toast(ERR[r.error], true);
+  setup = null; data = await call("results");
+  toast(r.saved ? "เก็บผลลงสถิติและเริ่มปีใหม่แล้ว" : "เริ่มปีใหม่แล้ว");
+  go("setup");
+}
+
+// ---------- สถิติรายปี ----------
+const yearOf = d => d.year || (/25\d\d/.exec(d.detail) || ["-"])[0];
+async function viewHistory() {
+  app.innerHTML = adminTop("history") + `<p class="loading">กำลังโหลด…</p>`;
+  try { history_ = await call("admin_history"); } catch (e) { return problem(e); }
+  if (route() !== "history") return;
+  history_.sort((a, b) => yearOf(b.data) - yearOf(a.data) || b.id - a.id);
+  app.innerHTML = adminTop("history") + `<div class="wrap"><h2 class="sec" style="margin-top:0">สถิติรายปี</h2>
+    ${history_.length ? `<p class="muted" style="margin-bottom:12px">แต่ละปีคะแนนเต็มอาจต่างกัน จึงแสดงเป็นเปอร์เซ็นต์ด้วย</p>
+    ${history_.map((h, i) => {
+      const b = board(h.data), top = b.rows.filter(r => r.rank && r.rank <= 3);
+      return `<section class="year"><div class="yhead"><span class="num">${esc(yearOf(h.data))}</span><div><h3>${esc(h.data.title)}</h3><p class="muted">${esc(h.data.detail)}</p>${b.final ? "" : `<span class="tag warn">กรรมการยืนยันไม่ครบ</span>`}</div></div>
+        <table>${top.map(r => `<tr><td><span class="num">${r.rank}</span></td><td>${esc(r.name)}</td><td><b>${fmt(r.total)}</b> / ${b.max}</td><td>${fmt(r.total / b.max * 100)}%</td></tr>`).join("")}</table>
+        <details class="more"><summary>ดูทุกทีมและคะแนนแยกกรรมการ</summary>${boardHtml(h.data)}
+          <p class="muted">เก็บผลเมื่อ ${new Date(h.saved_at).toLocaleString("th-TH", { dateStyle: "long", timeStyle: "short" })}</p></details>
+        <div class="ybtn"><button class="btn alt small" data-hcsv="${i}">ดาวน์โหลด CSV</button><button class="link" data-hdel="${i}">ลบผลปีนี้</button></div></section>`; }).join("")}`
+    : `<p>ยังไม่มีสถิติ เมื่อจบงานจริงแล้วกด "จบงานและเตรียมงานปีถัดไป" ในหน้าตั้งค่างาน ผลของปีนั้นจะมาอยู่ที่นี่</p>`}</div>`;
+}
+async function deleteHistory(h) {
+  const pin = await ask({ title: `ลบผลปี ${yearOf(h.data)}?`, text: "ผลชุดนี้จะหายไปจากสถิติถาวร เรียกคืนไม่ได้<br><br>ใส่ PIN ของคุณเพื่อยืนยัน", ok: "ลบถาวร", pin: true });
+  if (!pin) return;
+  const r = await call("history_delete", { p_pin: pin, p_id: h.id });
+  if (!r.ok) return toast(ERR[r.error], true);
+  toast("ลบแล้ว"); viewHistory();
+}
+
+// ---------- ส่งออก CSV (ใส่ BOM เพื่อให้ Excel อ่านภาษาไทยได้) ----------
+async function csv(d) {
+  const b = board(d), q = v => { v = String(v ?? ""); if (/^[=+\-@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
+  const status = d.mode === "demo" ? "ข้อมูลทดลอง" : b.final ? "ผลสมบูรณ์" : "ผลยังไม่สมบูรณ์";
+  const rows = [[d.title], [d.detail], [status], [],
+    ["อันดับ", "ทีมที่", "ชื่อทีม", ...d.judges.flatMap(j => [...d.criteria.map(c => `${j.name} - ${c.name} (${c.max})`), `${j.name} - รวม (${b.per})`]), `คะแนนรวม (${b.max})`],
+    ...b.rows.map(r => [r.rank ?? "", r.no, r.name, ...r.by.flatMap(s => s ? [...s.map(fmt), fmt(sum(s))] : [...d.criteria.map(() => ""), ""]), fmt(r.total)])];
+  const text = "\ufeff" + rows.map(r => r.map(q).join(",")).join("\r\n"), name = "ผลคะแนนประกวด.csv";
+  if (window.claude) {
+    const dl = await window.claude.use("downloads").catch(() => null);
+    if (!dl) return toast("หน้าตัวอย่างนี้ดาวน์โหลดไฟล์ไม่ได้", true);
+    return dl.save({ filename: name, data: text }).catch(() => {});
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// ---------- การทำงานของแอดมิน ----------
+async function reset(mode, title, text, ok) {
+  const pin = await ask({ title, text: text + "<br><br>ใส่ PIN ของคุณเพื่อยืนยัน", ok, pin: true });
+  if (!pin) return;
+  const r = await call("admin_reset", { p_pin: pin, p_mode: mode });
+  if (!r.ok) return toast(ERR[r.error], true);
+  setup = null; data = await call("results");
+  toast(mode === "live" ? "เริ่มงานจริงแล้ว คะแนนเป็นศูนย์ทั้งหมด" : "ล้างคะแนนแล้ว อยู่ในโหมดทดลอง");
+  render();
+}
+const acts = {
+  async logout() { try { await call("logout"); } catch {} signOut(); },
+  confirm: confirmVotes,
+  csv: () => csv(data),
+  print: () => window.print(),
+  async fill() { data = await call("admin_fill_demo"); toast("เติมคะแนนตัวอย่างแล้ว"); go(""); },
+  clear: () => reset("demo", "ล้างคะแนนทดลอง?", "คะแนนทดลองของกรรมการทุกท่านจะหายไป", "ล้างคะแนน"),
+  start: () => reset("live", "เริ่มงานจริง?", "คะแนนทดลองทั้งหมดจะถูกล้าง และหน้าโหวตจะพร้อมรับคะแนนจริง", "เริ่มงานจริง"),
+  newyear: startNewYear,
+  async savesetup() {
+    const c = { ...setup, year: Number(setup.year), criteria: setup.criteria.map(x => ({ name: x.name, max: Number(x.max) })) };
+    data = await call("admin_setup", { p_config: c });
+    setup = null; toast("บันทึกการตั้งค่าแล้ว"); viewSetup();
+  },
+};
+document.addEventListener("click", async e => {
+  const el = e.target.closest("[data-go],[data-act],[data-pick],[data-unlock],[data-del],[data-add],[data-m],[data-hcsv],[data-hdel]");
+  if (!el || !app.contains(el)) return;
+  e.preventDefault();
+  const s = el.dataset;
+  if ("go" in s) return go(s.go);
+  if ("pick" in s) { pick = s.pick || null; return viewLogin(); }
+  if ("add" in s) { setup[s.add].push({ name: "", ...(s.add === "criteria" && { max: 10 }) }); viewSetup();
+    return [...app.querySelectorAll(`[data-kind="${s.add}"] .txt[data-f=name]`)].at(-1).focus(); }
+  if ("del" in s) { const r = el.closest("[data-kind]").dataset; setup[r.kind].splice(r.i, 1); return viewSetup(); }
+  if ("hcsv" in s) return csv(history_[s.hcsv].data);
+  if (el.disabled) return;
+  el.disabled = true; seq++;
+  try {
+    if (s.act) await acts[s.act]();
+    else if (s.unlock) {
+      const j = data.judges.find(x => x.id === s.unlock);
+      if (await ask({ title: `ปลดล็อก ${j.name}?`, text: "กรรมการท่านนี้จะแก้คะแนนได้อีกครั้ง และต้องกดยืนยันใหม่", ok: "ปลดล็อก" })) {
+        data = await call("admin_unlock", { p_judge: j.id }); render();
+      }
+    } else if (s.hdel) await deleteHistory(history_[s.hdel]);
+    else if (s.m) await memberAction(s.m, el.closest("[data-member]"));
+  } catch (err) { problem(err); }
+  if (el.isConnected) el.disabled = false;
+});
+
+// ---------- นำทางและซิงก์ข้อมูล ----------
+const route = () => location.hash.slice(1);
+function go(h) { if (route() === h) render(); else location.hash = h; }
+let shown = "";
+function render() {
+  if (!me) return people && viewLogin();
+  if (!data) return;
+  const r = route(), moved = shown !== r;
+  shown = r;
+  if (me.role === "judge") { const m = /^team-(\d+)$/.exec(r); m ? viewForm(+m[1]) : viewTeams(); }
+  else if (r === "setup") viewSetup();
+  else if (r === "members") viewMembers();
+  else if (r === "newyear") viewNewYear();
+  else if (r === "history") viewHistory();
+  else viewResults();
+  if (moved) scrollTo(0, 0);
+}
+addEventListener("hashchange", () => { if (route() !== "setup") setup = null; render(); });
+
+function signOut(msg) {
+  me = null; data = null; setup = null; history_ = null; store.set("me", null);
+  if (dlg.open) dlg.close();
+  try { history.replaceState(null, "", location.pathname + location.search); } catch { location.hash = ""; }
+  if (msg) toast(msg, true);
+  boot();
+}
+function problem(e) {
+  if (e.message === "SESSION" || e.message === "FORBIDDEN") return signOut(ERR.SESSION);
+  toast(say(e), true);
+  if (["ROUND", "CONFIRMED", "INCOMPLETE"].includes(e.message)) refresh(true);
+}
+// ดึงข้อมูลล่าสุด วาดใหม่เฉพาะเมื่อข้อมูลเปลี่ยนและไม่ได้กำลังกรอกฟอร์ม
+async function refresh(force) {
+  const mine = ++seq, tok = me.token;
+  try {
+    const d = await call(me.role === "judge" ? "vote_state" : "results", {}, !force);
+    if (mine !== seq || me?.token !== tok) return;
+    const changed = JSON.stringify(d) !== JSON.stringify(data) || offline, typing = data && d.round === data.round && /^(team-|setup|members|newyear|history)/.test(route());
+    offline = false;
+    if (typing && !force) { if (me.role === "judge" && d.confirmed === data.confirmed) data = d; return; }
+    data = d;
+    if (changed || force) render();
+  } catch (e) {
+    if (mine !== seq || me?.token !== tok) return;
+    if (e.message === "SESSION" || e.message === "FORBIDDEN") return signOut(ERR.SESSION);
+    if (!data) { app.innerHTML = `<p class="loading">${esc(say(e))}</p><div class="wrap"><button class="btn" onclick="location.reload()">ลองอีกครั้ง</button></div>`; return; }
+    if (!offline) { offline = true; if (!route()) render(); }
+  }
+}
+async function loop() {
+  if (me && data && !document.hidden && !dlg.open) await refresh();
+  setTimeout(loop, me?.role === "judge" ? 20000 : 5000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && me && data && !dlg.open) refresh(); });
+
+async function boot() {
+  if (me) return refresh(true);
+  try {
+    people = await api("people");
+    // ลิงก์เฉพาะบุคคล เช่น #login-judge1 เปิดหน้าใส่ PIN ของคนนั้นทันที
+    const m = /^login-(.+)$/.exec(route());
+    if (m && people.users.some(u => u.id === m[1])) pick = m[1];
+    viewLogin();
+  } catch (e) {
+    app.innerHTML = `<p class="loading">${esc(say(e))}</p><div class="wrap"><button class="btn" onclick="location.reload()">ลองอีกครั้ง</button></div>`;
+  }
+}
+boot(); loop();
+}
+</script>
+</body>
+</html>
