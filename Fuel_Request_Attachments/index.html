@@ -1200,6 +1200,7 @@ const CONFIG = {
   PLATES: ['ผธ9412อบ', 'ผน1056อบ', 'ผบ4158อบ', 'ผบ122อบ', 'ผค7701อบ', 'ผพ2961อบ', 'ผบ5053อบ', 'ผบ2961อบ', 'ผบ2960อบ', 'ผน3524อบ', 'บว5797อบ', 'ผธ8867อบ', 'บธ5829อบ', '81-4331 (รถหกล้อ)', '82-7430 (รถหกล้อ)', '83-9399 (รถหกล้อ)', '84-3992 (รถหกล้อ)'],
   OTHER_PLATE: 'อื่นๆ',
   FUEL_TYPES: ['ดีเซล', 'แก๊สโซฮอล์'],             // ระบบจะใช้รายการจากชีต Config (คอลัมน์ FuelTypes) แทนหากมี
+  PAYMENT_TYPES: ['เครดิต', 'เงินสด'],              // เลือกตอนอนุมัติ 1 · ต้องตรงกับ PAYMENT_TYPES ใน Code.gs
   TANK_LEVELS: ['ขีดแดง', '1/4', '1/2', '3/4', 'เต็มถัง'],
 
   MAX_DEST: 8,
@@ -1595,7 +1596,7 @@ const demo = {
         if (ok && !(b.liters > 0)) this.fail('กรุณาระบุจำนวนลิตร');
         if (b.signature) this.signatures[`${r.refId}|reviewer`] = b.signature;
         Object.assign(r, { status: ok ? 'รออนุมัติขั้นสุดท้าย' : 'ไม่อนุมัติ', reviewerName: me.fullName, reviewedAt: this.now(), reviewNote: b.note || '',
-          approvedLiters: ok ? Number(b.liters) : 0, tankLevel: ok ? b.tankLevel : '', hasReviewerSignature: !!b.signature });
+          approvedLiters: ok ? Number(b.liters) : 0, tankLevel: ok ? b.tankLevel : '', paymentType: ok ? b.paymentType : '', hasReviewerSignature: !!b.signature });
         return { ...r };
       }
       case 'decide': {
@@ -2197,6 +2198,7 @@ function tankBar(level) {
   return `<span class="tank-bar" title="${esc(level)}"><i class="${pct < 20 ? 'low' : ''}" style="width:${pct}%"></i></span>`;
 }
 
+const payPill = (r) => r.paymentType ? `<span class="pill">${r.paymentType === 'เงินสด' ? '💵' : '💳'} ${esc(r.paymentType)}</span>` : '';
 const tractorPill = (r) => r.tractorRefuel ? `<span class="pill">🚜 รถแทรกเตอร์ ${liters(r.tractorLiters)} ลิตร</span>` : '';
 
 function routeText(r) { return [r.origin, ...(r.destinations || [])].filter(Boolean).map(esc).join(' → ') || esc(r.mainDestination || '-'); }
@@ -2242,6 +2244,7 @@ function renderApprove() {
         ${s2 ? `<div class="col-span-2 rounded-lg bg-indigo-50 border border-indigo-100 p-3 flex flex-wrap items-center gap-x-6 gap-y-2">
           <div><dt>อนุมัติให้เติม</dt><dd class="big-liters">${liters(r.approvedLiters)} <span class="text-sm font-normal">ลิตร</span></dd></div>
           <div><dt>น้ำมันในถัง</dt><dd class="flex items-center gap-2">${tankBar(r.tankLevel)} ${esc(r.tankLevel || '-')}</dd></div>
+          <div><dt>วิธีชำระเงิน</dt><dd>${payPill(r) || '-'}</dd></div>
           <div><dt>ผู้ดูแลอนุมัติ 1 โดย</dt><dd>${esc(r.reviewerName)} <span class="text-xs text-slate-400">${esc(r.reviewedAt)}</span></dd></div>
           ${r.reviewNote ? `<div class="w-full"><dt>หมายเหตุ</dt><dd>${esc(r.reviewNote)}</dd></div>` : ''}
         </div>` : ''}
@@ -2323,7 +2326,7 @@ function openDecision(refId, decision, stage) {
       <div class="font-semibold mt-1">${esc(r.vehicle)} · ${esc(r.fuelType || '-')} · ${esc(r.branch)}</div>
       <div class="text-neutral-500">ผู้ขอ ${esc(r.recorderName)} · ไมล์ ${nf.format(r.mileageBefore)} · ${r.totalDistanceKm ? nf.format(r.totalDistanceKm) + ' กม.' : '-'}</div>
       ${r.tractorRefuel ? `<div class="mt-1 font-medium text-brand-700">+ ขอเติมรถแทรกเตอร์ ${liters(r.tractorLiters)} ลิตร</div>` : ''}
-      ${stage === 2 ? `<div class="mt-2 flex flex-wrap gap-x-5 gap-y-1"><span>อนุมัติให้เติม <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b></span><span class="inline-flex items-center gap-1">ในถัง ${tankBar(r.tankLevel)} <b>${esc(r.tankLevel)}</b></span><span class="text-neutral-500">โดย ${esc(r.reviewerName)}</span></div>` : ''}
+      ${stage === 2 ? `<div class="mt-2 flex flex-wrap gap-x-5 gap-y-1"><span>อนุมัติให้เติม <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b></span><span class="inline-flex items-center gap-1">ในถัง ${tankBar(r.tankLevel)} <b>${esc(r.tankLevel)}</b></span>${payPill(r)}<span class="text-neutral-500">โดย ${esc(r.reviewerName)}</span></div>` : ''}
     </div>
     ${approve && stage === 1 ? `
     <div class="grid gap-4 mb-4">
@@ -2332,6 +2335,8 @@ function openDecision(refId, decision, stage) {
         ${r.tractorRefuel ? `<span class="text-xs text-slate-500">สาขาขอเติมรถแทรกเตอร์ ${liters(r.tractorLiters)} ลิตร — ระบุยอดรวมที่ให้เติมทั้งหมด</span>` : ''}</label>
       <div class="field"><span class="label req">น้ำมันในถังตอนนี้เหลือ</span>
         <div class="tank-levels" id="decTank">${levels.map((l) => `<label><input type="radio" name="tank" value="${esc(l)}" /><span>${tankBar(l)}${esc(l)}</span></label>`).join('')}</div></div>
+      <div class="field"><span class="label req">วิธีชำระเงิน</span>
+        <div class="fuel-chips" id="decPay" role="radiogroup" aria-label="วิธีชำระเงิน">${CONFIG.PAYMENT_TYPES.map((p) => `<label><input type="radio" name="pay" value="${esc(p)}" /><span>${p === 'เงินสด' ? '💵' : '💳'} ${esc(p)}</span></label>`).join('')}</div></div>
     </div>` : ''}
     <label class="field mb-4">
       <span class="label ${approve ? '' : 'req'}">${approve ? 'หมายเหตุ (ถ้ามี)' : 'เหตุผลที่ไม่อนุมัติ'}</span>
@@ -2349,19 +2354,22 @@ function openDecision(refId, decision, stage) {
   $('#decSubmit').addEventListener('click', async (e) => {
     const note = $('#decNote').value.trim();
     if (!approve && !note) { setError($('#decNote'), 'กรุณาระบุเหตุผล'); $('#decNote').focus(); return; }
-    let lit = 0, tank = '';
+    let lit = 0, tank = '', pay = '';
     if (approve && stage === 1) {
       lit = Number($('#decLiters').value);
       tank = $('#decTank input:checked')?.value || '';
       if (!(lit > 0)) { setError($('#decLiters'), 'กรุณาระบุจำนวนลิตร'); $('#decLiters').focus(); return; }
       if (!tank) { toast('กรุณาเลือกระดับน้ำมันในถัง', 'error'); return; }
+      pay = $('#decPay input:checked')?.value || '';
+      $('#decPay').classList.toggle('invalid', !pay);
+      if (!pay) { toast('กรุณาเลือกวิธีชำระเงิน: เครดิต หรือ เงินสด', 'error'); return; }
     }
     if (approve && pad.empty) { toast('กรุณาเซ็นชื่อในกรอบก่อนอนุมัติ', 'error'); return; }
     const signature = pad.empty ? '' : pad.toDataURL();
     const btn = e.currentTarget; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> กำลังบันทึก...';
     try {
       const body = { action: stage === 1 ? 'review' : 'decide', refId, decision, note, signature };
-      if (stage === 1) Object.assign(body, { liters: lit, tankLevel: tank });
+      if (stage === 1) Object.assign(body, { liters: lit, tankLevel: tank, paymentType: pay });
       const res = await api.post(body);
       if (signature) { store.set(sigKey, signature); state.sigCache[`${refId}|${stage === 1 ? 'reviewer' : 'approver'}`] = signature; }
       applySaved(refId, res);
@@ -2450,7 +2458,7 @@ function renderApproved() {
       <dl class="appr-grid">
         <div><dt>อนุมัติให้เติม</dt><dd class="big-liters">${liters(r.approvedLiters)} <span class="text-sm font-normal">ลิตร</span></dd></div>
         <div><dt>น้ำมันในถัง</dt><dd class="flex items-center gap-2">${tankBar(r.tankLevel)} ${esc(r.tankLevel || '-')}</dd></div>
-        <div><dt>ผู้ดูแลอนุมัติ 1</dt><dd>${esc(r.reviewerName || '-')}</dd></div>
+        <div><dt>ผู้ดูแลอนุมัติ 1</dt><dd>${esc(r.reviewerName || '-')} ${payPill(r)}</dd></div>
         <div><dt>อนุมัติ 2 (สูงสุด)</dt><dd>${esc(r.approverName)} <span class="text-xs text-slate-400">${esc(r.approvedAt)}</span></dd></div>
         <div class="col-span-2"><dt>ลายเซ็นผู้อนุมัติสูงสุด</dt>
           <dd class="sig-thumb" data-sig="${esc(r.refId)}">${r.hasSignature ? '<span>กำลังโหลดลายเซ็น...</span>' : '<span>ไม่มีลายเซ็น</span>'}</dd></div>
@@ -2646,7 +2654,7 @@ function renderTrack() {
       </div>
       ${stepper(r)}
       <div class="flex flex-wrap gap-x-6 gap-y-1 text-sm mt-2">
-        ${r.approvedLiters ? `<span>อนุมัติ <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b></span>` : ''}
+        ${r.approvedLiters ? `<span>อนุมัติ <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b> ${payPill(r)}</span>` : ''}
         ${s === ST.DONE ? `<span>เติมจริง <b>${liters(r.filledLiters)} ลิตร</b> · <b>${baht(r.filledAmount)} บาท</b></span>` : ''}
         ${s === ST.NO ? `<span class="text-red-700">เหตุผล: ${esc(r.approvalNote || r.reviewNote || '-')}</span>` : ''}
         ${s === ST.CANCEL ? `<span class="text-slate-600">ยกเลิกโดย ${esc(r.cancelledBy)} · เหตุผล: ${esc(r.cancelReason || '-')}</span>` : ''}
@@ -2715,7 +2723,7 @@ function openFill(refId) {
     <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm mb-4">
       <div class="flex justify-between"><span class="ref">${esc(r.refId)}</span>${statusPill(r)}</div>
       <div class="font-semibold mt-1">${esc(r.vehicle)} · ${esc(r.fuelType)} · ${esc(r.branch)}</div>
-      <div>อนุมัติให้เติมไม่เกิน <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b> · อนุมัติโดย ${esc(r.approverName)}</div>
+      <div>อนุมัติให้เติมไม่เกิน <b class="text-brand-700">${liters(r.approvedLiters)} ลิตร</b> · อนุมัติโดย ${esc(r.approverName)} ${payPill(r)}</div>
     </div>
     <form id="fillForm" class="grid gap-4" novalidate>
       <div class="grid sm:grid-cols-3 gap-4">
@@ -2808,7 +2816,7 @@ async function printSlip(refId, opts = {}) {
     </table>
     <h2>ผลการพิจารณา</h2>
     <table class="kv">
-      ${kv('จำนวนลิตรที่อนุมัติ', r.approvedLiters ? `<b>${liters(r.approvedLiters)} ลิตร</b>` : '')}${kv('น้ำมันในถังก่อนเติม', esc(r.tankLevel))}
+      ${kv('จำนวนลิตรที่อนุมัติ', r.approvedLiters ? `<b>${liters(r.approvedLiters)} ลิตร</b>` : '')}${kv('น้ำมันในถังก่อนเติม', esc(r.tankLevel))}${r.paymentType ? kv('วิธีชำระเงิน', `<b>${esc(r.paymentType)}</b>`) : ''}
       ${r.reviewNote ? kv('หมายเหตุผู้ดูแล', esc(r.reviewNote)) : ''}${r.approvalNote ? kv('หมายเหตุผู้อนุมัติ', esc(r.approvalNote)) : ''}
     </table>
     <div class="sigs">
@@ -3467,7 +3475,7 @@ function showDetail(r) {
     ${r.tractorRefuel ? row('เติมรถแทรกเตอร์', `<b>${liters(r.tractorLiters)} ลิตร</b>`) : ''}
     ${row('ผู้ขอ', `${esc(r.recorderName)}<br><span class="text-xs text-slate-400">${esc(r.timestamp)}</span>${r.hasRequesterSignature ? sigCell('sigReq') : ''}`)}
     ${r.reviewerName ? row('ผู้ดูแลอนุมัติ 1', `${esc(r.reviewerName)} <span class="text-xs text-slate-400">${esc(r.reviewedAt)}</span>
-      ${r.approvedLiters ? `<br>ให้เติม <b>${liters(r.approvedLiters)} ลิตร</b> · ในถัง <b>${esc(r.tankLevel)}</b>` : ''}${r.reviewNote ? `<br><span class="text-sm">หมายเหตุ: ${esc(r.reviewNote)}</span>` : ''}${r.hasReviewerSignature ? sigCell('sigRev') : ''}`) : ''}
+      ${r.approvedLiters ? `<br>ให้เติม <b>${liters(r.approvedLiters)} ลิตร</b> · ในถัง <b>${esc(r.tankLevel)}</b>${r.paymentType ? ` · ชำระ <b>${esc(r.paymentType)}</b>` : ''}` : ''}${r.reviewNote ? `<br><span class="text-sm">หมายเหตุ: ${esc(r.reviewNote)}</span>` : ''}${r.hasReviewerSignature ? sigCell('sigRev') : ''}`) : ''}
     ${r.approverName ? row('อนุมัติสูงสุด', `${esc(r.approverName)} <span class="text-xs text-slate-400">${esc(r.approvedAt)}</span>${r.approvalNote ? `<br><span class="text-sm">หมายเหตุ: ${esc(r.approvalNote)}</span>` : ''}${r.hasSignature ? sigCell('sigApp') : ''}`) : ''}
     ${s === ST.CANCEL ? row('ยกเลิกคำขอ', `${esc(r.cancelledBy)} <span class="text-xs text-slate-400">${esc(r.cancelledAt)}</span><br><span class="text-sm">เหตุผล: ${esc(r.cancelReason || '-')}</span>`) : ''}
     ${s === ST.DONE ? row('ผลการเติม', `${thDate(r.filledDate)} · <b>${liters(r.filledLiters)} ลิตร</b> · <b>${baht(r.filledAmount)} บาท</b> (${baht(r.pricePerLiter)} บ./ลิตร)`) : ''}
@@ -3492,12 +3500,12 @@ function exportCsv() {
   const head = ['รหัสอ้างอิง', 'วันที่เข้าเติม', 'สาขา', 'ผู้ขับ', 'ผู้ขอ', 'เลขไมล์ก่อนเติม', 'ทะเบียนรถ', 'ประเภทน้ำมัน', 'เติมแกลลอน (ใช้กับ)', 'วัตถุประสงค์', 'ต้นทาง',
     ...Array.from({ length: 8 }, (_, i) => `ปลายทาง ${i + 1}`), 'ระยะทางรวม (กม.)', 'รูปเข็มไมล์', 'รูปบิล', 'เวลาบันทึก', 'สถานะ',
     'ผู้ดูแล (อนุมัติ 1)', 'เวลาอนุมัติ 1', 'ลิตรที่อนุมัติ', 'ระดับน้ำมันในถัง', 'หมายเหตุผู้ดูแล',
-    'ผู้อนุมัติสูงสุด (อนุมัติ 2)', 'เวลาอนุมัติ 2', 'หมายเหตุอนุมัติ', 'วันที่เติม', 'ลิตรที่เติม', 'ยอดเงิน (บาท)', 'บาท/ลิตร', 'ผู้ยกเลิก', 'เวลายกเลิก', 'เหตุผลที่ยกเลิก', 'เติมรถแทรกเตอร์ (ลิตร)', 'รูปเพิ่มเติมตอนเติม'];
+    'ผู้อนุมัติสูงสุด (อนุมัติ 2)', 'เวลาอนุมัติ 2', 'หมายเหตุอนุมัติ', 'วันที่เติม', 'ลิตรที่เติม', 'ยอดเงิน (บาท)', 'บาท/ลิตร', 'ผู้ยกเลิก', 'เวลายกเลิก', 'เหตุผลที่ยกเลิก', 'เติมรถแทรกเตอร์ (ลิตร)', 'รูปเพิ่มเติมตอนเติม', 'วิธีชำระเงิน'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = rows.map((r) => [r.refId, r.requestDate, r.branch, r.driverName, r.recorderName, r.mileageBefore, r.vehicle, r.fuelType, r.gallonPurpose, r.mainDestination, r.origin,
     ...Array.from({ length: 8 }, (_, i) => (r.destinations || [])[i] || ''), r.totalDistanceKm, r.mileagePhotoUrl, r.receiptPhotoUrl, r.timestamp, statusOf(r),
     r.reviewerName, r.reviewedAt, r.approvedLiters || '', r.tankLevel, r.reviewNote, r.approverName, r.approvedAt, r.approvalNote,
-    r.filledDate, r.filledLiters || '', r.filledAmount || '', r.pricePerLiter || '', r.cancelledBy || '', r.cancelledAt || '', r.cancelReason || '', r.tractorRefuel ? r.tractorLiters : '', (r.fillPhotoUrls || []).join(' ')].map(q).join(','));
+    r.filledDate, r.filledLiters || '', r.filledAmount || '', r.pricePerLiter || '', r.cancelledBy || '', r.cancelledAt || '', r.cancelReason || '', r.tractorRefuel ? r.tractorLiters : '', (r.fillPhotoUrls || []).join(' '), r.paymentType || ''].map(q).join(','));
   const blob = new Blob(['﻿' + [head.map(q).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

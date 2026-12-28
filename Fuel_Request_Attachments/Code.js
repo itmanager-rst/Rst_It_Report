@@ -3,7 +3,7 @@
  * Backend : Google Apps Script (Web App) + Google Sheets + Google Drive
  * Dev: tana.pittayatanadol
  *
- * CODE_VERSION: r10-2026-12-28-flow-fixes
+ * CODE_VERSION: r11-2026-12-28-payment-type
  *
  * ─────────────────────────────────────────────────────────────
  * ① จุดที่ต้องตั้งค่า
@@ -16,7 +16,7 @@
  *
  * ② ผู้ใช้เริ่มต้น (สร้างโดยฟังก์ชัน setup) : admin / admin1234  → เข้าระบบแล้วเปลี่ยนรหัสผ่านทันที
  */
-const CODE_VERSION    = 'r10-2026-12-28-flow-fixes';
+const CODE_VERSION    = 'r11-2026-12-28-payment-type';
 const DRIVE_FOLDER_ID = '1KOthLdot3HMDwBxash_G3nMOKpaPd6P0'; // โฟลเดอร์ Fuel_Request_Attachments
 const SPREADSHEET_ID  = '13R0CkQ8LItQ4UpiMVEyoZ_nifBc1NSxkPgJ0cp5EWmM'; // ชีต RST-FUEL Database
 const APP_URL         = 'https://itmanager-rst.github.io/Rst_It_Report/Fuel_Request_Attachments/index.html';
@@ -41,6 +41,7 @@ const S_CANCEL = 'ยกเลิก';
 const LEGACY_STATUS = { 'รออนุมัติ': S_L1, 'อนุมัติ': S_OK };   // ข้อมูลจากเวอร์ชันก่อน
 
 const FUEL_TYPES  = ['ดีเซล', 'แก๊สโซฮอล์'];               // แก้/เพิ่มได้ในชีต Config คอลัมน์หัว "FuelTypes"
+const PAYMENT_TYPES = ['เครดิต', 'เงินสด'];   // เลือกตอนอนุมัติขั้นที่ 1 · ต้องตรงกับ CONFIG.PAYMENT_TYPES ใน index.html
 const TANK_LEVELS = ['ขีดแดง', '1/4', '1/2', '3/4', 'เต็มถัง'];
 
 /* ─────────── สิทธิ์ (RBAC) ─────────── */
@@ -99,7 +100,8 @@ const HEADERS = [
   'CancelReason',         // AU เหตุผลที่ยกเลิก
   'TractorRefuel',        // AV ติ๊ก "เติมรถแทรกเตอร์" (TRUE / ว่าง)
   'TractorLiters',        // AW จำนวนลิตรที่ขอเติมรถแทรกเตอร์
-  'FillPhotoURLs'         // AX รูปเพิ่มเติมตอนบันทึกผลการเติม (หลายลิงก์ คั่นด้วยขึ้นบรรทัดใหม่)
+  'FillPhotoURLs',        // AX รูปเพิ่มเติมตอนบันทึกผลการเติม (หลายลิงก์ คั่นด้วยขึ้นบรรทัดใหม่)
+  'PaymentType'           // AY วิธีชำระเงิน (เครดิต / เงินสด) ระบุตอนอนุมัติขั้นที่ 1
 ];
 const COL = {}; HEADERS.forEach((h, i) => COL[h] = i + 1);
 
@@ -499,9 +501,11 @@ function handleReview_(user, body) {
   const note = str_(body.note, 500);
   const liters = Number(body.liters);
   const tank = str_(body.tankLevel, 20);
+  const pay = str_(body.paymentType, 20);
   if (!approve && !note) throw new Error('กรุณาระบุเหตุผลที่ไม่อนุมัติ');
   if (approve && !(liters > 0 && liters <= 2000)) throw new Error('กรุณาระบุจำนวนลิตรที่อนุมัติให้เติม');
   if (approve && TANK_LEVELS.indexOf(tank) < 0) throw new Error('กรุณาเลือกระดับน้ำมันในถัง');
+  if (approve && PAYMENT_TYPES.indexOf(pay) < 0) throw new Error('กรุณาเลือกวิธีชำระเงิน (เครดิต / เงินสด)');
   const sig = parseSignature_(body.signature);
   if (approve && !sig) throw new Error('กรุณาเซ็นชื่อก่อนอนุมัติ');
 
@@ -515,11 +519,11 @@ function handleReview_(user, body) {
     const name = user.fullName || user.username, now = new Date();
     setCols_(sh, x.rowNo, {
       Status: approve ? S_L2 : S_NO, ReviewerName: name, ReviewedAt: now, ReviewNote: note, ReviewerSignatureURL: sigUrl,
-      ApprovedLiters: approve ? liters : '', TankLevel: approve ? tank : ''
+      ApprovedLiters: approve ? liters : '', TankLevel: approve ? tank : '', PaymentType: approve ? pay : ''
     });
     SpreadsheetApp.flush();
     Object.assign(rec, { status: approve ? S_L2 : S_NO, reviewerName: name, reviewedAt: fmtTs_(now), reviewNote: note,
-      approvedLiters: approve ? liters : 0, tankLevel: approve ? tank : '', hasReviewerSignature: !!sigUrl });
+      approvedLiters: approve ? liters : 0, tankLevel: approve ? tank : '', paymentType: approve ? pay : '', hasReviewerSignature: !!sigUrl });
   } finally { lock.releaseLock(); }
 
   if (approve) notify_(usersFor_(['approver'], rec.branch), rec, 'รออนุมัติขั้นสุดท้าย (ผ่านขั้นที่ 1 แล้ว · ' + rec.approvedLiters + ' ลิตร)', 'เปิดหน้าอนุมัติ', '#approve');
@@ -646,6 +650,7 @@ function notify_(to, r, headline, buttonLabel, hash) {
       row('ระยะทางรวม', r.totalDistanceKm ? r.totalDistanceKm + ' กม.' : '') +
       (r.tractorRefuel ? row('เติมรถแทรกเตอร์', r.tractorLiters + ' ลิตร') : '') +
       (r.approvedLiters ? row('ลิตรที่อนุมัติ', r.approvedLiters + ' ลิตร') + row('ระดับน้ำมันในถัง', r.tankLevel) : '') +
+      (r.paymentType ? row('วิธีชำระเงิน', r.paymentType) : '') +
       row('ผู้ขอ', r.recorderName) +
       '</table>' +
       (url.indexOf('http') === 0 ? '<div style="padding:8px 18px 20px"><a href="' + url + '" style="background:#e60012;color:#fff;text-decoration:none;padding:10px 20px;border-radius:8px;display:inline-block">' + esc_(buttonLabel) + '</a></div>' : '') +
@@ -864,7 +869,8 @@ function rowToObj_(r) {
     cancelReason: String(r[46] || ''),
     tractorRefuel: r[47] === true || String(r[47]).toUpperCase() === 'TRUE',
     tractorLiters: Number(r[48]) || 0,
-    fillPhotoUrls: String(r[49] || '').split(/\s+/).filter(Boolean)
+    fillPhotoUrls: String(r[49] || '').split(/\s+/).filter(Boolean),
+    paymentType: String(r[50] || '')
   };
 }
 
