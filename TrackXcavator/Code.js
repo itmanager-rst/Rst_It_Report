@@ -1,4 +1,4 @@
-// CODE_VERSION: r17-2026-12-02-pm-check
+// CODE_VERSION: r19-2026-12-28-modelpart-from-sheet
 // ==========================================
 // CONFIGURATION & HELPER FUNCTIONS
 // ==========================================
@@ -11,7 +11,7 @@ const BQ_DATASET_ID = 'ExcavatorsDB';
 // 👉 ใส่ Spreadsheet ID ของ Google Sheet ที่จะใช้เป็นฐานข้อมูล (เอาจาก URL ของ Sheet)
 // ตัวอย่าง URL: https://docs.google.com/spreadsheets/d/1AbCdEfGhIjK.../edit
 //                                                    ↑ ตรงนี้คือ SHEET_ID
-const SHEET_ID = '1NmRPToToQEo4b2ikARQilMId_3ZjaQcT0XXHfq98ueM';
+const SHEET_ID = '18hIHCXcm2XLUfrSmDgKo3wkb0gm91AmqW4hqCC4N7h4';
 
 // ชื่อแท็บ (sheet tab) ในไฟล์ ต้องตรงกับชื่อตาราง BigQuery ที่จะสร้างเป็น External Table
 const SHEET_TABS = {
@@ -585,7 +585,7 @@ function doGet(e) {
     if (action === "getAllData") {
       return getAllData(e.parameter);
     } else if (action === "checkStatus") {
-      return responseJSON({ status: "success", codeVersion: "r17-2026-12-02-pm-check" });
+      return responseJSON({ status: "success", codeVersion: "r19-2026-12-28-modelpart-from-sheet" });
     } else if (action === "getDashboard") {
       return getDashboardData();
     } else if (action === "getReportList") {
@@ -1162,35 +1162,62 @@ function getPMProgressMatrix(isRawObject) {
 // ==========================================
 // 3.2 ดึงรายการอะไหล่ตามรุ่นรถ (สำหรับหน้าฟอร์มบันทึกใบงาน PM)
 // ==========================================
+var MODELPART_CACHE_SEC = 600; // แก้แท็บ modelpart แล้วหน้าเว็บเห็นภายใน 10 นาที
+
+/**
+ * r19: อ่านแท็บ modelpart จาก Google Sheet โดยตรง (ฐานข้อมูลจริง ~130 แถว)
+ * ไม่ต้องใช้สิทธิ์ bigquery.jobs.create / ถ้าไม่มีแท็บหรือแท็บว่าง ค่อยลอง BigQuery
+ */
+function readModelPartRows_() {
+  var sheetError = null;
+  try {
+    var rows = readTableFromSheet_('modelpart').filter(function (r) { return String(ciGet(r, 'model') || '').trim(); });
+    if (rows.length) return rows;
+  } catch (e) {
+    sheetError = e;
+    Logger.log('อ่านแท็บ modelpart ไม่ได้ → ลอง BigQuery: ' + e);
+  }
+  try {
+    return runBigQuery('SELECT * FROM `' + BQ_PROJECT_ID + '.' + BQ_DATASET_ID + '.modelpart`');
+  } catch (bqErr) {
+    throw new Error((sheetError ? sheetError.message : 'แท็บ modelpart ไม่มีข้อมูล') + ' | ' + bqErr.message);
+  }
+}
+
 function getModelParts(model, isRawObject) {
   try {
-    var safeModel = escapeSql(model);
-    if (!safeModel.trim()) return responseJSON({ status: "success", data: [] }, isRawObject);
+    var wanted = String(model || '').trim();
+    if (!wanted) return responseJSON({ status: "success", data: [] }, isRawObject);
 
-    var partsCacheKey = 'mparts_' + Utilities.base64EncodeWebSafe(
-      Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(model).trim().toLowerCase(), Utilities.Charset.UTF_8));
+    var partsCacheKey = 'mparts_v3_' + Utilities.base64EncodeWebSafe(
+      Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, wanted.toLowerCase(), Utilities.Charset.UTF_8));
     var cachedParts = cacheGetJSON_(partsCacheKey);
     if (cachedParts) return responseJSON(cachedParts, isRawObject);
 
-    var sql = `SELECT DISTINCT partno, maintenanceparts
-               FROM \`${BQ_PROJECT_ID}.${BQ_DATASET_ID}.modelpart\`
-              WHERE LOWER(TRIM(model)) = LOWER(TRIM('${safeModel}'))
-                OR LOWER(TRIM('${safeModel}')) LIKE CONCAT(LOWER(TRIM(model)), '%')
-                OR (LOWER(TRIM(model)) LIKE CONCAT(LOWER(TRIM('${safeModel}')), '%')
-                   AND (NULLIF(TRIM(partno), '') IS NOT NULL
-                     OR NULLIF(TRIM(maintenanceparts), '') IS NOT NULL))
-               ORDER BY maintenanceparts, partno`;
-    var rows = runBigQuery(sql).map(function (row) {
+    // r18: หา "รุ่นเดียว" ที่ตรงที่สุด แล้วคืนเฉพาะอะไหล่ของรุ่นนั้น
+    // (เดิมใช้ LIKE ขึ้นต้นเหมือนกัน → เลือก ViO17 แล้วได้อะไหล่ของ ViO17-1 ปนมาด้วย)
+    var all = readModelPartRows_();
+    var names = {};
+    all.forEach(function (r) { var m = String(ciGet(r, 'model') || '').trim(); if (m) names[m] = 1; });
+    var matched = bestModelMatch_(wanted, Object.keys(names));
+    var seen = {};
+    var rows = all.filter(function (r) {
+      return matched && normModel_(ciGet(r, 'model')) === normModel_(matched);
+    }).map(function (row) {
       return {
         partNo: String(ciGet(row, 'partno') || '').trim(),
         maintenancePart: String(ciGet(row, 'maintenanceparts') || '').trim()
       };
     }).filter(function (row) {
-      return row.partNo || row.maintenancePart;
+      var k = row.partNo + '|' + row.maintenancePart;
+      if (k === '|' || seen[k]) return false;
+      seen[k] = 1; return true;
+    }).sort(function (a, b) {
+      return a.maintenancePart.localeCompare(b.maintenancePart) || a.partNo.localeCompare(b.partNo);
     });
 
-    var partsOut = { status: "success", data: rows };
-    if (rows.length) cachePutJSON_(partsCacheKey, partsOut, STATIC_CACHE_TTL_SEC);
+    var partsOut = { status: "success", matchedModel: matched || "", data: rows };
+    if (rows.length) cachePutJSON_(partsCacheKey, partsOut, MODELPART_CACHE_SEC);
     return responseJSON(partsOut, isRawObject);
   } catch (e) {
     return responseJSON({ status: "error", data: [], message: e.toString() }, isRawObject);
@@ -1215,18 +1242,18 @@ function getReceiptImageData(fileId, isRawObject) {
 
 function getModels(isRawObject) {
   try {
-    var cachedModels = cacheGetJSON_('models_v2');
+    var cachedModels = cacheGetJSON_('models_v3');
     if (cachedModels) return responseJSON({ status: "success", data: cachedModels }, isRawObject);
-    var sql = `SELECT DISTINCT TRIM(model) AS model
-               FROM \`${BQ_PROJECT_ID}.${BQ_DATASET_ID}.modelpart\`
-               WHERE NULLIF(TRIM(model), '') IS NOT NULL
-               ORDER BY model`;
     var models = [];
+    var loadError = '';
     try {
-      models = runBigQuery(sql).map(function (row) {
-        return String(ciGet(row, 'model') || '').trim();
-      }).filter(Boolean);
-    } catch (bqErr) { Logger.log('getModels BigQuery: ' + bqErr); }
+      var seenModel = {};
+      readModelPartRows_().forEach(function (row) {
+        var m = String(ciGet(row, 'model') || '').trim();
+        if (m && !seenModel[m]) { seenModel[m] = 1; models.push(m); }
+      });
+      models.sort();
+    } catch (mpErr) { loadError = mpErr.message || String(mpErr); Logger.log('getModels modelpart: ' + mpErr); }
     // r14: รวมรุ่นจากแท็บ pm_parts (รายการอะไหล่ตามระยะ) ด้วย
     try {
       var seenM = {};
@@ -1237,7 +1264,8 @@ function getModels(isRawObject) {
       models.sort();
     } catch (ppErr) { Logger.log('getModels pm_parts: ' + ppErr); }
 
-    if (models.length) cachePutJSON_('models_v2', models, STATIC_CACHE_TTL_SEC);
+    if (!models.length && loadError) return responseJSON({ status: "error", data: [], message: loadError }, isRawObject);
+    if (models.length) cachePutJSON_('models_v3', models, MODELPART_CACHE_SEC);
     return responseJSON({ status: "success", data: models }, isRawObject);
   } catch (e) {
     return responseJSON({ status: "error", data: [], message: e.toString() }, isRawObject);
@@ -2151,7 +2179,7 @@ function _looksLikePhone(val) {
 
 function detectPmLogSwaps(isRawObject) {
   try {
-    var rows = runBigQuery(`SELECT * FROM \`${BQ_PROJECT_ID}.${BQ_DATASET_ID}.pm_log\``);
+    var rows = loadTableSafe_('pm_log');
     var candidates = [];
 
     for (var i = 0; i < rows.length; i++) {
@@ -3709,29 +3737,37 @@ function getPmPartsSheet_() {
 }
 
 function normModel_(s) {
-  return String(s || '').toLowerCase()
+  var k = String(s || '').toLowerCase()
     .replace(/vivo/g, 'vio').replace(/vi0/g, 'vio').replace(/v1o/g, 'vio')
-    .replace(/[^a-z0-9]/g, '');
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/^(vio\d\d)b6/, '$16b');      // พิมพ์สลับ "VIO-35-B6" = "ViO35-6B"
+  var at = k.search(/vio\d|sv\d/);          // ตัดคำนำหน้า เช่น "Yanmar ViO35-7"
+  return at > 0 ? k.slice(at) : k;
 }
 
-/** หา "คีย์รุ่น" ที่ตรงที่สุด (ยาวที่สุด) จากรายการรุ่นที่มี */
+/**
+ * หารุ่นที่ตรงที่สุด (กติกาเดียวกับ resolveModelName ในหน้าเว็บ)
+ * 1) ตรงตัว  2) ขึ้นต้นด้วยชื่อรุ่น เช่น "VIO35-7-CCTH-QMJB" → ViO35-7
+ * 3) พิมพ์ไม่ครบ เช่น "ViO55" → ViO55-6B เฉพาะเมื่อมีรุ่นเดียวที่เข้าข่าย (กำกวม = null ไม่เดา)
+ */
 function bestModelMatch_(model, candidates) {
   var a = normModel_(model);
   if (!a) return null;
-  var best = null, bestLen = 0;
-  candidates.forEach(function (cand) {
-    var k = normModel_(cand);
-    if (!k) return;
-    var ok = a === k || a.indexOf(k) === 0 || (a.length >= 4 && k.indexOf(a) === 0);
-    if (ok && k.length > bestLen) { best = cand; bestLen = k.length; }
-  });
-  return best;
+  var best = null, bestLen = 0, partial = [];
+  for (var i = 0; i < candidates.length; i++) {
+    var k = normModel_(candidates[i]);
+    if (!k) continue;
+    if (k === a) return candidates[i];
+    if (a.indexOf(k) === 0 && !/^\d/.test(a.slice(k.length)) && k.length > bestLen) { best = candidates[i]; bestLen = k.length; }
+    if (a.length >= 4 && k.indexOf(a) === 0) partial.push(candidates[i]);
+  }
+  return best || (partial.length === 1 ? partial[0] : null);
 }
 
 /** ล้างแคชรายการอะไหล่/รุ่นรถ — รันหลังแก้แท็บ pm_parts ถ้าอยากให้หน้าเว็บเห็นทันที (ปกติแคช 10 นาที / รายชื่อรุ่น 6 ชม.) */
 function clearPartsCache() {
   var c = CacheService.getScriptCache();
-  c.remove('pmparts_v1_n'); c.remove('models_v2_n');
+  c.remove('pmparts_v1_n'); c.remove('models_v3_n');
   Logger.log('ล้างแคชอะไหล่/รุ่นรถแล้ว');
 }
 

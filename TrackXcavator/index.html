@@ -351,6 +351,25 @@ body {
 .matrix-round-menu .form-check { padding-top: 2px; padding-bottom: 2px; }
 .matrix-round-menu .form-check-input, .matrix-round-menu .form-check-label { cursor: pointer; }
 
+/* 🔽 เมนูเลือกรุ่นรถ / อะไหล่ (คลิกแล้วมีรายการขึ้นมา) */
+.pick-wrap { position: relative; }
+.pick-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 1015; display: none;
+  max-height: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: #fff; border: 1px solid #ced4da; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  font-size: .85rem;
+}
+.pick-menu.show { display: block; }
+#partsMenu { min-width: min(340px, 86vw); }
+.pick-head { position: sticky; top: 0; background: #f8f9fa; border-bottom: 1px solid #e9ecef; padding: 6px 10px; font-size: .75rem; color: #6c757d; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.pick-item { padding: 8px 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f4f5f7; }
+.pick-item:last-child { border-bottom: 0; }
+.pick-item:hover, .pick-item.active { background: #fff1f2; }
+.pick-item.selected { font-weight: 600; color: #dc3545; }
+.pick-item .pick-tick { width: 16px; flex: 0 0 16px; color: #dc3545; }
+.pick-item .pick-code { color: #6c757d; font-size: .75rem; margin-left: auto; font-weight: 400; white-space: nowrap; }
+.pick-empty { padding: 10px 12px; color: #6c757d; }
+
 .model-parts-panel {
   border: 1px dashed #dc3545;
   border-radius: 8px;
@@ -1195,12 +1214,14 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
                     </div>
                     <div class="col-md-4">
                       <label class="form-label form-label-sm"><i class="fa-solid fa-truck-front text-danger me-1"></i>รุ่นรถ (Model) *</label>
-                      <div class="input-group input-group-sm">
-                        <span class="input-group-text" title="เลือกจากรายการรุ่นรถได้"><i class="fa-solid fa-list"></i></span>
-                        <input type="text" id="inpModel" class="form-control" list="modelOptions" autocomplete="off" required placeholder="พิมพ์หรือ คลิกเลือก รุ่นรถ auto" onchange="loadModelParts(this.value)" onblur="loadModelParts(this.value)">
+                      <div class="pick-wrap" id="modelPickWrap">
+                        <div class="input-group input-group-sm">
+                          <span class="input-group-text" style="cursor:pointer;" title="เปิดรายการรุ่นรถ" onmousedown="event.preventDefault(); toggleModelMenu();"><i class="fa-solid fa-list"></i></span>
+                          <input type="text" id="inpModel" class="form-control" autocomplete="off" required placeholder="คลิกเพื่อเลือกรุ่นรถ หรือพิมพ์เอง" role="combobox" aria-expanded="false" aria-controls="modelMenu">
+                        </div>
+                        <div id="modelMenu" class="pick-menu" role="listbox"></div>
                       </div>
-                      <small class="text-muted"><i class="fa-solid fa-circle-info me-1"></i>เลือกจากรายการ หรือพิมพ์รุ่นเอง</small>
-                      <datalist id="modelOptions"></datalist>
+                      <small class="text-muted"><i class="fa-solid fa-circle-info me-1"></i>คลิกเพื่อเลือกจากรายการ หรือพิมพ์รุ่นเอง</small>
                     </div>
                     <div class="col-md-4">
                       <label class="form-label form-label-sm">เบอร์โทรศัพท์</label>
@@ -1232,7 +1253,10 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
                     </div>
                     <div class="col-md-3">
                       <label class="form-label form-label-sm">เบิกอะไหล่บริษัท / รายการอะไหล่</label>
-                      <input type="text" id="inpPartsStore" class="form-control form-control-sm" placeholder="พิมพ์ หรือ เลือกอะไหล่ด้านล่าง" oninput="syncChecklistFromPartsStore()">
+                      <div class="pick-wrap" id="partsPickWrap">
+                        <input type="text" id="inpPartsStore" class="form-control form-control-sm" autocomplete="off" placeholder="คลิกเพื่อเลือกอะไหล่ของรุ่นนี้ หรือพิมพ์เอง" role="combobox" aria-expanded="false" aria-controls="partsMenu">
+                        <div id="partsMenu" class="pick-menu" role="listbox" aria-multiselectable="true"></div>
+                      </div>
                     </div>
                     <div class="col-md-3">
                       <label class="form-label form-label-sm">รหัสผู้ขาย (Supplier ID)</label>
@@ -2363,7 +2387,7 @@ body.app-svc .btn-danger:hover { filter: brightness(.92); }
     // ⚠️ ถ้า Deploy เวอร์ชันใหม่แล้วได้ URL เปลี่ยน (เช่น กด "New deployment" แทน "New version")
     //    ให้แก้แค่บรรทัดเดียวนี้ แล้วอัปโหลดไฟล์นี้ขึ้น GitHub ทับของเดิมได้เลย
     // ==========================================================
-    const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwdveIBwjhkzJved9qI_M9Y0aiWomoe4FcjFCKHSDIVU1m-6yKo2kqyHX34GRN2lLLr/exec";
+    const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzPnkO2BAyHmX-A25riVWtlPqT_QYJvYEhSyJISz-L2pgN9DS7Fk9mzn5Qb0QfnqVIn3w/exec";
 
     // 🛠️ ประกาศ ฟังก์ชันพื้นฐานเพื่อป้องกัน Uncaught ReferenceError หากไฟล์ JS หลักยังโหลดไม่เสร็จ
     window.appendPartItem = window.appendPartItem || function(item) {
@@ -3001,7 +3025,7 @@ function setPmRound(val) {
 function appendPartItem(itemName) {
   const input = document.getElementById("inpPartsStore");
   if (!input) return;
-  if (input.value.trim() === "") {
+  if (["", "-"].includes(input.value.trim())) {
     input.value = itemName;
   } else {
     input.value += ", " + itemName;
@@ -3013,7 +3037,8 @@ function appendPartItem(itemName) {
 // 🔧 อะไหล่ตามรุ่นรถ (ดึงจากตาราง modelpart ผ่าน dropdown เลือกอะไหล่)
 // ==========================================
 // state ของรายการอะไหล่ตามรุ่นที่โหลดอยู่
-const modelPartsState = { model: '', loadingModel: '', parts: [], reqId: 0 };
+// model = ชื่อรุ่นในตาราง modelpart, rawModel = ข้อความที่อยู่ในช่องรุ่นรถ
+const modelPartsState = { model: '', rawModel: '', loadingModel: '', parts: [], reqId: 0, message: '' };
 
 function splitPartsList(str) {
   return String(str || '').split(',').map(v => v.trim()).filter(Boolean);
@@ -3028,10 +3053,12 @@ function setModelPartsMessage(msg, modelLabel) {
   const title = document.getElementById('modelPartsTitle');
   const count = document.getElementById('modelPartsCount');
   const actions = document.getElementById('modelPartsActions');
+  modelPartsState.message = msg;
   if (box) box.innerHTML = `<div class="col-12 text-muted" style="font-size: 0.75rem;">${msg}</div>`;
   if (title) title.textContent = modelLabel ? `(${modelLabel})` : '';
   if (count) count.classList.add('d-none');
   if (actions) actions.classList.add('d-none');
+  refreshPartsMenu();
 }
 
 function renderModelPartsChecklist(checkedLowerSet) {
@@ -3039,7 +3066,11 @@ function renderModelPartsChecklist(checkedLowerSet) {
   const title = document.getElementById('modelPartsTitle');
   const actions = document.getElementById('modelPartsActions');
   if (!box) return;
-  if (title) title.textContent = modelPartsState.model ? `(${modelPartsState.model})` : '';
+  if (title) {
+    const { model, rawModel } = modelPartsState;
+    title.textContent = !model ? '' : (rawModel && rawModel.toLowerCase() !== model.toLowerCase()
+      ? `(${rawModel} → ใช้รายการของรุ่น ${model})` : `(${model})`);
+  }
   if (actions) actions.classList.remove('d-none');
 
   box.innerHTML = modelPartsState.parts.map((part, i) => {
@@ -3063,6 +3094,7 @@ function updateModelPartsCount() {
   const on = document.querySelectorAll('#modelPartsChecklist .model-part-cb:checked');
   count.textContent = `เลือก ${on.length}/${all.length}`;
   count.classList.toggle('d-none', all.length === 0);
+  refreshPartsMenu();
 }
 
 // checkbox -> ช่องเบิกอะไหล่ (เก็บรายการที่พิมพ์เอง/กด badge ไว้ แล้วต่อด้วยอะไหล่ที่ติ๊ก)
@@ -3070,7 +3102,7 @@ function syncPartsStoreFromChecklist() {
   const input = document.getElementById('inpPartsStore');
   if (!input) return;
   const modelValues = new Set(modelPartsState.parts.map(p => getModelPartValue(p).toLowerCase()));
-  const manual = splitPartsList(input.value).filter(v => !modelValues.has(v.toLowerCase()));
+  const manual = splitPartsList(input.value).filter(v => v !== '-' && !modelValues.has(v.toLowerCase()));
   const checked = Array.from(document.querySelectorAll('#modelPartsChecklist .model-part-cb:checked'))
     .map(cb => cb.dataset.value);
   input.value = [...manual, ...checked].join(', ');
@@ -3096,15 +3128,14 @@ function toggleAllModelParts(checked) {
 // selectedParts: ส่งมาตอนเปิดแก้ไขใบงานเดิม (ติ๊กเฉพาะที่บันทึกไว้)
 // ไม่ส่งมา = เลือกรุ่นใหม่ -> ติ๊กทั้งหมดอัตโนมัติ
 async function loadModelParts(model, selectedParts) {
-  const cleanModel = String(model || '').trim();
+  const rawModel = String(model || '').trim();
   const isRestore = selectedParts !== undefined;
   const input = document.getElementById('inpPartsStore');
-  try { updatePmRoundOptionsForModel(cleanModel); } catch (e) { console.error(e); }
+  try { updatePmRoundOptionsForModel(rawModel); } catch (e) { console.error(e); }
 
-  // กัน onchange + onblur ยิงซ้ำรุ่นเดิม (จะได้ไม่ติ๊กกลับตัวที่ผู้ใช้เอาออกแล้ว)
-  if (!isRestore && cleanModel && (
-      cleanModel.toLowerCase() === modelPartsState.loadingModel.toLowerCase() ||
-      (cleanModel.toLowerCase() === modelPartsState.model.toLowerCase() && !modelPartsState.loadingModel))) {
+  // กันเลือกจากเมนู + onblur ยิงซ้ำรุ่นเดิม (จะได้ไม่ติ๊กกลับตัวที่ผู้ใช้เอาออกแล้ว)
+  if (!isRestore && rawModel &&
+      rawModel.toLowerCase() === (modelPartsState.loadingModel || modelPartsState.rawModel).toLowerCase()) {
     return;
   }
 
@@ -3112,71 +3143,313 @@ async function loadModelParts(model, selectedParts) {
   const prevValues = new Set(modelPartsState.parts.map(p => getModelPartValue(p).toLowerCase()));
 
   // ตอนเปลี่ยนรุ่น: ลบอะไหล่ของรุ่นเก่าออกจากช่อง (เก็บที่พิมพ์เองไว้)
-  const dropPreviousModelParts = () => {
+  const switchTo = (name, parts) => {
     if (!isRestore && input && prevValues.size) {
       input.value = splitPartsList(input.value).filter(v => !prevValues.has(v.toLowerCase())).join(', ');
     }
+    modelPartsState.model = name;
+    modelPartsState.rawModel = rawModel;
+    modelPartsState.loadingModel = '';
+    modelPartsState.parts = parts;
   };
 
-  if (!cleanModel) {
-    modelPartsState.model = ''; modelPartsState.loadingModel = ''; modelPartsState.parts = [];
-    dropPreviousModelParts();
+  if (!rawModel) {
+    switchTo('', []);
     setModelPartsMessage('เลือกรุ่นรถด้านบนก่อน ระบบจะดึงอะไหล่ของรุ่นนั้นมาให้ทั้งหมด แล้วเอาติ๊กออกตัวที่ไม่ต้องการ');
     return;
   }
 
-  modelPartsState.loadingModel = cleanModel;
-  setModelPartsMessage('<i class="fa-solid fa-spinner fa-spin me-1"></i>กำลังโหลดรายการอะไหล่...', cleanModel);
+  modelPartsState.loadingModel = rawModel;
+  setModelPartsMessage('<i class="fa-solid fa-spinner fa-spin me-1"></i>กำลังโหลดรายการอะไหล่...', rawModel);
 
   try {
-    const result = await postJson({ action: 'getModelParts', model: cleanModel });
+    const models = await ensureModelNames();
     if (reqId !== modelPartsState.reqId) return; // มีการเลือกรุ่นใหม่ระหว่างรอ
-    const seen = new Set();
-    const parts = (Array.isArray(result && result.data) ? result.data : []).filter(part => {
-      const key = getModelPartValue(part).toLowerCase();
-      if (!key || seen.has(key)) return false;
-      seen.add(key); return true;
-    });
+    const match = models.length ? resolveModelName(rawModel, models) : { name: rawModel, options: [] };
 
-    dropPreviousModelParts();
-    modelPartsState.model = cleanModel;
-    modelPartsState.loadingModel = '';
-    modelPartsState.parts = parts;
+    if (!match.name) {
+      switchTo('', []);
+      setModelPartsMessage(match.options.length
+        ? `รุ่นนี้ตรงกับหลายรุ่น (${match.options.map(pickEsc).join(', ')}) กรุณาคลิกช่อง "รุ่นรถ" แล้วเลือกรุ่นให้ตรง`
+        : 'ไม่พบรายการอะไหล่สำหรับรุ่นนี้ คลิกช่อง "รุ่นรถ" เพื่อเลือกจากรายการ หรือพิมพ์ในช่องเบิกอะไหล่ / กดปุ่มด้านบนแทนได้', rawModel);
+      return;
+    }
+
+    const parts = await fetchModelParts(match.name);
+    if (reqId !== modelPartsState.reqId) return;
+
+    // แค่เขียนชื่อต่างกันแต่เป็นรุ่นเดิม → คงรายการที่เลือกไว้ (ถ้ายังไม่ได้เลือกอะไรเลยให้ติ๊กทั้งหมดตามปกติ)
+    const sameModel = match.name === modelPartsState.model && parts.length > 0;
+    const hasPicked = !!input && splitPartsList(input.value).some(v => v !== '-');
+    if (!isRestore && sameModel && hasPicked) {
+      modelPartsState.rawModel = rawModel;
+      modelPartsState.loadingModel = '';
+      renderModelPartsChecklist(new Set(splitPartsList(input.value).map(v => v.toLowerCase())));
+      return;
+    }
+
+    switchTo(match.name, parts);
 
     if (parts.length === 0) {
-      setModelPartsMessage('ไม่พบรายการอะไหล่สำหรับรุ่นนี้ (พิมพ์ในช่องเบิกอะไหล่ หรือกดปุ่มด้านบนแทนได้)', cleanModel);
+      setModelPartsMessage('ไม่พบรายการอะไหล่สำหรับรุ่นนี้ (พิมพ์ในช่องเบิกอะไหล่ หรือกดปุ่มด้านบนแทนได้)', rawModel);
       return;
     }
 
     if (isRestore) {
-      const saved = new Set(splitPartsList(selectedParts).map(v => v.toLowerCase()));
-      renderModelPartsChecklist(saved);
+      // ใช้ค่าปัจจุบันในช่อง เผื่อผู้ใช้แก้ไประหว่างรอโหลด
+      const saved = input ? input.value : selectedParts;
+      renderModelPartsChecklist(new Set(splitPartsList(saved).map(v => v.toLowerCase())));
     } else {
       renderModelPartsChecklist(new Set(parts.map(p => getModelPartValue(p).toLowerCase())));
       syncPartsStoreFromChecklist();
     }
   } catch (error) {
     if (reqId !== modelPartsState.reqId) return;
-    modelPartsState.loadingModel = '';
-    setModelPartsMessage('<span class="text-danger">โหลดรายการอะไหล่ไม่สำเร็จ ลองเลือกรุ่นใหม่อีกครั้ง</span>', cleanModel);
+    switchTo('', []);
+    modelPartsState.rawModel = ''; // ให้เลือกรุ่นเดิมซ้ำเพื่อลองใหม่ได้
+    setModelPartsMessage('<span class="text-danger">โหลดรายการอะไหล่ไม่สำเร็จ ลองเลือกรุ่นใหม่อีกครั้ง</span>', rawModel);
     console.error('โหลดรายการอะไหล่ไม่สำเร็จ:', error);
   }
 }
 
-async function initializeModelOptions() {
-  const datalist = document.getElementById('modelOptions');
-  if (!datalist) return;
-
-  try {
-    const result = await postJson({ action: 'getModels' });
-    const models = Array.isArray(result && result.data) ? result.data : [];
-    datalist.innerHTML = models.map(model => `<option value="${escapeHtml(model)}"></option>`).join('');
-  } catch (error) {
-    console.error('โหลดรายการรุ่นรถไม่สำเร็จ:', error);
-  }
+// อะไหล่ของแต่ละรุ่น จำไว้ในหน้าเว็บ เลือกรุ่นเดิมซ้ำไม่ต้องโหลดใหม่
+const modelPartsCache = {};
+async function fetchModelParts(modelName) {
+  if (modelPartsCache[modelName]) return modelPartsCache[modelName];
+  const result = await postJson({ action: 'getModelParts', model: modelName });
+  if (!result || result.status === 'error') throw new Error((result && result.message) || 'getModelParts error');
+  const seen = new Set();
+  const parts = (Array.isArray(result.data) ? result.data : []).filter(part => {
+    const key = getModelPartValue(part).toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key); return true;
+  });
+  if (parts.length) modelPartsCache[modelName] = parts;
+  return parts;
 }
 
-initializeModelOptions();
+// ---------- รายชื่อรุ่นรถ + จับคู่ชื่อรุ่น ----------
+let modelNames = [];
+let modelNamesPromise = null;
+function ensureModelNames() {
+  if (modelNames.length) return Promise.resolve(modelNames);
+  if (!modelNamesPromise) {
+    modelNamesPromise = postJson({ action: 'getModels' }).then(result => {
+      modelNames = Array.isArray(result && result.data) ? result.data.map(m => String(m).trim()).filter(Boolean) : [];
+      return modelNames;
+    }).catch(error => {
+      console.error('โหลดรายการรุ่นรถไม่สำเร็จ:', error);
+      return [];
+    }).finally(() => { modelNamesPromise = null; });
+  }
+  return modelNamesPromise;
+}
+ensureModelNames();
+
+// "รถขุด รุ่น VIO-35-7", "Vi0357", "vio 35-7" → "VIO357"
+function modelMatchKey(model) {
+  const k = String(model || '').toUpperCase()
+    .replace(/VIVO|VI0|V1O/g, 'VIO')
+    .replace(/[^A-Z0-9]/g, '')
+    .replace(/^(VIO\d\d)B6/, (m, a) => a + '6B'); // พิมพ์สลับ "VIO-35-B6" = "ViO35-6B"
+  const at = k.search(/VIO\d|SV\d/);
+  return at > 0 ? k.slice(at) : k;
+}
+
+// กติกาเดียวกับ bestModelMatch_ ใน Code.js / คืน { name, options } — กำกวม = name ว่าง ไม่เดาให้
+function resolveModelName(model, names) {
+  const a = modelMatchKey(model);
+  let best = '', bestLen = 0;
+  const partial = [];
+  if (a) {
+    for (const name of names) {
+      const k = modelMatchKey(name);
+      if (!k) continue;
+      if (k === a) return { name, options: [] };
+      if (a.startsWith(k) && !/^\d/.test(a.slice(k.length)) && k.length > bestLen) { best = name; bestLen = k.length; }
+      if (a.length >= 4 && k.startsWith(a)) partial.push(name);
+    }
+  }
+  if (!best && partial.length === 1) best = partial[0];
+  return { name: best, options: best ? [] : partial };
+}
+
+// ---------- เมนูที่ขึ้นเมื่อคลิกช่อง "รุ่นรถ" และ "รายการอะไหล่" ----------
+function pickEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function isPickOpen(menuId) {
+  const m = document.getElementById(menuId);
+  return !!m && m.classList.contains('show');
+}
+function setPickOpen(menuId, inputId, open) {
+  const m = document.getElementById(menuId), i = document.getElementById(inputId);
+  if (m) m.classList.toggle('show', open);
+  if (i) i.setAttribute('aria-expanded', String(open));
+}
+function closeModelMenu() { setPickOpen('modelMenu', 'inpModel', false); }
+function closePartsMenu() { setPickOpen('partsMenu', 'inpPartsStore', false); }
+
+// typed = กำลังพิมพ์ → กรองตามคำที่พิมพ์ / คลิกเปิดเฉยๆ → แสดงครบทุกรุ่น
+function renderModelMenu(typed) {
+  const menu = document.getElementById('modelMenu');
+  const input = document.getElementById('inpModel');
+  if (!menu || !input) return;
+  if (!modelNames.length) {
+    menu.innerHTML = `<div class="pick-empty">${modelNamesPromise
+      ? '<i class="fa-solid fa-spinner fa-spin me-1"></i>กำลังโหลดรายการรุ่นรถ...' : 'โหลดรายการรุ่นรถไม่สำเร็จ พิมพ์รุ่นเองได้'}</div>`;
+    return;
+  }
+  const key = modelMatchKey(input.value);
+  let list = modelNames;
+  let head = 'เลือกรุ่นรถ';
+  if (typed && key) {
+    const hit = modelNames.filter(n => modelMatchKey(n).includes(key));
+    if (hit.length) list = hit;
+    else head = 'ไม่มีรุ่นที่ตรงกับคำที่พิมพ์ แสดงทุกรุ่น';
+  }
+  const current = resolveModelName(input.value, modelNames).name;
+  menu.innerHTML = `<div class="pick-head"><span>${head}</span><span>${list.length} รุ่น</span></div>` +
+    list.map(n => `<div class="pick-item${n === current ? ' selected' : ''}" role="option" aria-selected="${n === current}" data-value="${pickEsc(n)}">
+      <span class="pick-tick">${n === current ? '<i class="fa-solid fa-check"></i>' : ''}</span>${pickEsc(n)}</div>`).join('');
+}
+
+function openModelMenu(typed) {
+  closePartsMenu();
+  const pending = ensureModelNames();
+  renderModelMenu(typed);
+  setPickOpen('modelMenu', 'inpModel', true);
+  const sel = document.querySelector('#modelMenu .pick-item.selected'); // เลื่อนไปที่รุ่นปัจจุบัน
+  if (sel) document.getElementById('modelMenu').scrollTop = Math.max(0, sel.offsetTop - 80);
+  if (!modelNames.length) pending.then(() => { if (isPickOpen('modelMenu')) renderModelMenu(typed); });
+}
+function toggleModelMenu() {
+  if (isPickOpen('modelMenu')) { closeModelMenu(); return; }
+  const input = document.getElementById('inpModel');
+  if (input) input.focus();
+  openModelMenu(false);
+}
+function chooseModel(name) {
+  const input = document.getElementById('inpModel');
+  if (!input) return;
+  input.value = name;
+  closeModelMenu();
+  loadModelParts(name);
+}
+
+// คำที่กำลังพิมพ์อยู่ท้ายช่อง (หลังจุลภาคตัวสุดท้าย) ใช้กรองรายการอะไหล่
+let partsFilterText = '';
+function refreshPartsMenu() { if (isPickOpen('partsMenu')) renderPartsMenu(); }
+function renderPartsMenu() {
+  const menu = document.getElementById('partsMenu');
+  if (!menu) return;
+  const keepScroll = menu.scrollTop;
+  const activeIdx = (menu.querySelector('.pick-item.active') || { dataset: {} }).dataset.idx;
+  const { parts, model, message, loadingModel } = modelPartsState;
+  if (loadingModel || !parts.length) {
+    menu.innerHTML = `<div class="pick-empty">${message || 'เลือกรุ่นรถก่อน แล้วรายการอะไหล่ของรุ่นนั้นจะขึ้นที่นี่'}</div>`;
+    return;
+  }
+  const boxes = document.querySelectorAll('#modelPartsChecklist .model-part-cb');
+  const all = parts.map((p, i) => ({ i, no: p.partNo || '', name: getModelPartValue(p), on: !!(boxes[i] && boxes[i].checked) }));
+  const q = partsFilterText.toLowerCase();
+  const hit = q ? all.filter(p => (p.name + ' ' + p.no).toLowerCase().includes(q)) : [];
+  const list = hit.length ? hit : all;
+  menu.innerHTML = `<div class="pick-head"><span>อะไหล่รุ่น <b>${pickEsc(model)}</b> · เลือก ${all.filter(p => p.on).length}/${all.length}</span>
+      <span><a href="#" data-act="all">ทั้งหมด</a> · <a href="#" data-act="none">ล้าง</a> · <a href="#" data-act="close">ปิด</a></span></div>` +
+    list.map(p => `<div class="pick-item${p.on ? ' selected' : ''}${String(p.i) === activeIdx ? ' active' : ''}" role="option" aria-selected="${p.on}" data-idx="${p.i}">
+      <span class="pick-tick"><i class="${p.on ? 'fa-solid fa-square-check' : 'fa-regular fa-square'}"></i></span>${pickEsc(p.name)}
+      ${p.no && p.no !== p.name ? `<span class="pick-code">${pickEsc(p.no)}</span>` : ''}</div>`).join('');
+  menu.scrollTop = keepScroll;
+}
+function openPartsMenu() {
+  closeModelMenu();
+  setPickOpen('partsMenu', 'inpPartsStore', true);
+  renderPartsMenu();
+}
+// เอาคำที่พิมพ์ค้างไว้เพื่อค้นหาออก ก่อนใส่ชื่ออะไหล่เต็ม
+function dropPartsFilterText() {
+  const input = document.getElementById('inpPartsStore');
+  if (partsFilterText && input) {
+    const q = partsFilterText.toLowerCase();
+    if (modelPartsState.parts.some(p => (getModelPartValue(p) + ' ' + (p.partNo || '')).toLowerCase().includes(q))) {
+      input.value = input.value.split(',').slice(0, -1).map(v => v.trim()).filter(Boolean).join(', ');
+    }
+  }
+  partsFilterText = '';
+}
+function togglePartFromMenu(idx) {
+  const cb = document.querySelectorAll('#modelPartsChecklist .model-part-cb')[idx];
+  if (!cb) return;
+  dropPartsFilterText();
+  cb.checked = !cb.checked;
+  syncPartsStoreFromChecklist();
+}
+
+(function initPickers() {
+  const modelInput = document.getElementById('inpModel');
+  const partsInput = document.getElementById('inpPartsStore');
+  const modelMenu = document.getElementById('modelMenu');
+  const partsMenu = document.getElementById('partsMenu');
+  if (!modelInput || !partsInput || !modelMenu || !partsMenu) return;
+
+  // กดในเมนูแล้วช่องกรอกยังไม่เสีย focus (เมนูไม่ปิดก่อนเลือกเสร็จ)
+  [modelMenu, partsMenu].forEach(m => m.addEventListener('mousedown', e => e.preventDefault()));
+
+  modelInput.addEventListener('focus', () => openModelMenu(false));
+  modelInput.addEventListener('click', () => { if (!isPickOpen('modelMenu')) openModelMenu(false); });
+  modelInput.addEventListener('input', () => openModelMenu(true));
+  modelInput.addEventListener('blur', () => { closeModelMenu(); loadModelParts(modelInput.value); });
+  modelMenu.addEventListener('click', e => {
+    const item = e.target.closest('.pick-item');
+    if (item) chooseModel(item.dataset.value);
+  });
+
+  partsInput.addEventListener('focus', () => { partsFilterText = ''; openPartsMenu(); });
+  partsInput.addEventListener('click', () => { if (!isPickOpen('partsMenu')) openPartsMenu(); });
+  partsInput.addEventListener('input', () => {
+    const last = partsInput.value.split(',').pop().trim();
+    const isFull = modelPartsState.parts.some(p => getModelPartValue(p).toLowerCase() === last.toLowerCase());
+    partsFilterText = (last === '-' || isFull) ? '' : last;
+    if (!isPickOpen('partsMenu')) openPartsMenu();
+    syncChecklistFromPartsStore();
+  });
+  partsInput.addEventListener('blur', () => { closePartsMenu(); partsFilterText = ''; });
+  partsMenu.addEventListener('click', e => {
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      e.preventDefault();
+      if (act.dataset.act === 'close') { closePartsMenu(); return; }
+      dropPartsFilterText();
+      toggleAllModelParts(act.dataset.act === 'all');
+      return;
+    }
+    const item = e.target.closest('.pick-item');
+    if (item) togglePartFromMenu(Number(item.dataset.idx));
+  });
+
+  // คีย์บอร์ด: ลูกศรขึ้น/ลง, Enter = เลือก (ไม่ส่งฟอร์ม), Esc = ปิด
+  const onKey = (menu, open, close, pick) => e => {
+    const shown = menu.classList.contains('show');
+    if (e.key === 'Escape') { close(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!shown) { open(); return; }
+      const items = Array.from(menu.querySelectorAll('.pick-item'));
+      if (!items.length) return;
+      const cur = items.findIndex(x => x.classList.contains('active'));
+      const next = e.key === 'ArrowDown' ? (cur + 1) % items.length : (cur <= 0 ? items.length - 1 : cur - 1);
+      items.forEach((x, i) => x.classList.toggle('active', i === next));
+      items[next].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && shown) {
+      e.preventDefault();
+      const active = menu.querySelector('.pick-item.active');
+      if (active) pick(active); else close();
+    }
+  };
+  modelInput.addEventListener('keydown', onKey(modelMenu, () => openModelMenu(false), closeModelMenu, el => chooseModel(el.dataset.value)));
+  partsInput.addEventListener('keydown', onKey(partsMenu, openPartsMenu, closePartsMenu, el => togglePartFromMenu(Number(el.dataset.idx))));
+})();
 
 // pm_log เป็น log → เครื่อง+รอบเดียวกันมีได้หลายแถว
 // เวลาคำนวณ/แสดงสถานะรายรอบ ให้ใช้ "แถวล่าสุด" ของแต่ละ เครื่อง+รอบ เพียงแถวเดียว
