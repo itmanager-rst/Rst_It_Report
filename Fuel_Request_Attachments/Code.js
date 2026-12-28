@@ -17,8 +17,8 @@
  * ② ผู้ใช้เริ่มต้น (สร้างโดยฟังก์ชัน setup) : admin / admin1234  → เข้าระบบแล้วเปลี่ยนรหัสผ่านทันที
  */
 const CODE_VERSION    = 'r11-2026-12-28-payment-type';
-const DRIVE_FOLDER_ID = '1KOthLdot3HMDwBxash_G3nMOKpaPd6P0'; // โฟลเดอร์ Fuel_Request_Attachments
-const SPREADSHEET_ID  = '13R0CkQ8LItQ4UpiMVEyoZ_nifBc1NSxkPgJ0cp5EWmM'; // ชีต RST-FUEL Database
+const DRIVE_FOLDER_ID = '1c7RLslcBuLPoX8zWNAeEth_b-2S1tZOD'; // โฟลเดอร์ Fuel_Request_Attachments
+const SPREADSHEET_ID  = '1Q3teQzF3feMfi_1eFyDcEN0GmFf6gzK-LOKhgGJxa2s'; // ชีต RST-FUEL Database
 const APP_URL         = 'https://itmanager-rst.github.io/Rst_It_Report/Fuel_Request_Attachments/index.html';
 const NOTIFY_EMAIL    = true;   // ส่งอีเมลแจ้งผู้อนุมัติเมื่อมีคำขอใหม่
 
