@@ -1,4 +1,4 @@
-// CODE_VERSION: r19-2026-12-28-modelpart-from-sheet
+// CODE_VERSION: r21-2026-12-29-maint-customer-dates-auto-accept
 // ==========================================
 // CONFIGURATION & HELPER FUNCTIONS
 // ==========================================
@@ -585,7 +585,7 @@ function doGet(e) {
     if (action === "getAllData") {
       return getAllData(e.parameter);
     } else if (action === "checkStatus") {
-      return responseJSON({ status: "success", codeVersion: "r19-2026-12-28-modelpart-from-sheet" });
+      return responseJSON({ status: "success", codeVersion: "r21-2026-12-29-maint-customer-dates-auto-accept" });
     } else if (action === "getDashboard") {
       return getDashboardData();
     } else if (action === "getReportList") {
@@ -2507,7 +2507,9 @@ var MAINT_COLUMNS = [
   // r12: ข้อมูลที่นำเข้าจากชีต Data_งานแจ้งซ่อม_Service_RST
   'customer_id', 'category', 'rating_service', 'rating_recommend', 'source', 'source_key', 'source_status',
   // r16: รายการจัดอะไหล่จากระบบ PartsShip (parts_list = JSON [[รหัส, ชื่อ, ราคา, จำนวน, Place], ...])
-  'parts_topic', 'parts_list'
+  'parts_topic', 'parts_list',
+  // r21: วันออกบริการ / วันส่งมอบงาน (กรอกในหน้าจ่ายงาน)
+  'service_date', 'delivery_date'
 ];
 var MAINT_STATUS_LABEL = {
   pending: 'รอจ่ายงาน',
@@ -2538,6 +2540,20 @@ function getMaintSheet_() {
     sh.getRange(1, lastCol + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
   }
   return sh;
+}
+
+/**
+ * r21: เขียนรหัสลูกค้า/วันที่ เป็น "ข้อความ" เสมอ
+ * (คอลัมน์เหล่านี้อยู่นอกช่วง A:AD ที่ตั้งเป็นข้อความไว้ → ถ้าเขียนปกติ รหัส 00123 จะกลายเป็น 123)
+ */
+var MAINT_TEXT_FIELDS = ['customer_id', 'service_date', 'delivery_date'];
+function writeMaintTextFields_(sheet, rowNumber, fields) {
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  MAINT_TEXT_FIELDS.forEach(function (k) {
+    var c = headers.indexOf(k);
+    if (c === -1 || fields[k] === undefined) return;
+    sheet.getRange(rowNumber, c + 1).setNumberFormat('@').setValue(fields[k]);
+  });
 }
 
 /** ตั้งค่าครั้งแรก: รันฟังก์ชันนี้ 1 ครั้งใน Apps Script Editor เพื่อสร้างแท็บ + ขอสิทธิ์ Drive */
@@ -2756,9 +2772,8 @@ function saveMaintenanceJob(p, isRawObject) {
       team = team.map(function (n) { return knownUsers[userKey_(n)]; });
     }
     var assignedTo = team.join(',');
-    if (!machineId) return responseJSON({ status: 'error', message: 'กรุณาระบุหมายเลขรถ' }, isRawObject);
+    // r20: หมายเลขรถและช่างไม่บังคับ (ตรงกับฟอร์มหน้าเว็บ) — ไม่เลือกช่าง = สถานะ "รอจ่ายงาน"
     if (!String(p.model || '').trim()) return responseJSON({ status: 'error', message: 'กรุณาระบุรุ่นรถ' }, isRawObject);
-    if (!assignedTo) return responseJSON({ status: 'error', message: 'กรุณาเลือกช่างอย่างน้อย 1 คน' }, isRawObject);
 
     var sh = getMaintSheet_();
     var now = maintNow_();
@@ -2770,6 +2785,10 @@ function saveMaintenanceJob(p, isRawObject) {
       assigned_to: assignedTo, remark: String(p.remark || '').trim(),
       updated_at: now, updated_by: actor
     };
+    // r21: รหัสลูกค้า / วันออกบริการ / วันส่งมอบงาน (หน้าเว็บเก่าที่ไม่ส่งมา = ไม่แตะค่าเดิม)
+    MAINT_TEXT_FIELDS.forEach(function (k) {
+      if (p[k] !== undefined) fields[k] = String(p[k] || '').trim();
+    });
     if (p.parts_topic !== undefined) {
       fields.parts_topic = String(p.parts_topic || '').trim();
       fields.parts_list = String(p.parts_list || '').slice(0, 40000);
@@ -2778,11 +2797,13 @@ function saveMaintenanceJob(p, isRawObject) {
     if (p.job_id) {
       var job = findMaintJob_(sh, p.job_id);
       if (!job) return responseJSON({ status: 'error', message: 'ไม่พบใบงาน ' + p.job_id }, isRawObject);
-      // เปลี่ยนช่าง (ยังไม่เริ่มซ่อม) หรือจ่ายงานใหม่หลังถูกปฏิเสธ → กลับไปสถานะรอรับงาน
+      // เปลี่ยนช่าง (ยังไม่เริ่มซ่อม) หรือจ่ายงานใหม่หลังถูกปฏิเสธ → r21: เป็น "รับงานแล้ว" อัตโนมัติ (ช่างไม่ต้องกดรับ แต่ยังกดปฏิเสธได้)
       var techChanged = !sameTeam_(job.assigned_to, assignedTo);
       if (job.status === 'declined' || job.status === 'pending' || (techChanged && ['assigned', 'accepted'].indexOf(job.status) !== -1)) {
-        fields.status = 'assigned'; fields.assigned_by = actor; fields.assigned_at = now;
-        fields.accepted_at = ''; fields.decline_reason = '';
+        fields.status = assignedTo ? 'accepted' : 'pending';
+        // งานที่ยังรอจ่ายอยู่เหมือนเดิม → คงวันที่แจ้งเดิมไว้ (รายงานใช้นับจำนวนวันที่ค้าง)
+        if (assignedTo || job.status !== 'pending') { fields.assigned_by = actor; fields.assigned_at = now; }
+        fields.accepted_at = assignedTo ? now : ''; fields.decline_reason = '';
       }
       // admin แก้ผลการซ่อมได้ (งานที่เริ่มซ่อม/ปิดแล้ว)
       ['cause', 'work_detail', 'parts_used', 'labor_hours'].forEach(function (k) {
@@ -2790,22 +2811,36 @@ function saveMaintenanceJob(p, isRawObject) {
       });
       // admin เปลี่ยนสถานะเองได้ (เช่น เปิดงานที่ปิด/ยกเลิกไปแล้วกลับมาใหม่)
       var st = String(p.status_override || '').trim();
-      if (st && MAINT_STATUS_LABEL[st] && st !== job.status) {
+      // status_manual = admin เลือกสถานะเองในฟอร์ม → ใช้ค่าที่เลือก แม้จะตรงกับสถานะเดิม
+      var stManual = p.status_manual === true || p.status_manual === 'true';
+      if (st && MAINT_STATUS_LABEL[st] && (st !== job.status || (stManual && fields.status && fields.status !== st))) {
         fields.status = st;
+        if (st === 'accepted' && !job.accepted_at) fields.accepted_at = now;
+        if (st === 'pending') fields.accepted_at = '';
         if (st === 'completed' && !job.closed_at) { fields.closed_at = now; fields.closed_by = actor; }
         if (st !== 'completed' && st !== 'cancelled') { fields.closed_at = ''; fields.closed_by = ''; fields.cancel_reason = ''; }
         if (st === 'assigned') { fields.accepted_at = ''; fields.started_at = ''; }
       }
+      // สถานะที่ต้องมีผู้รับผิดชอบ ห้ามไม่มีช่าง
+      var finalStatus = fields.status || job.status;
+      if (!assignedTo && ['assigned', 'accepted', 'in_progress'].indexOf(finalStatus) !== -1) {
+        return responseJSON({ status: 'error', message: 'สถานะ "' + MAINT_STATUS_LABEL[finalStatus] + '" ต้องเลือกช่างอย่างน้อย 1 คน' }, isRawObject);
+      }
       updateRowByObject(sh, job.__row, fields);
+      writeMaintTextFields_(sh, job.__row, fields);
       var reg2 = registerMachineIfMissing_(p, actor);
       return responseJSON({ status: 'success', message: 'บันทึกการแก้ไขใบงาน ' + job.job_id + ' แล้ว' + (reg2 === 'created' ? '\nและเพิ่มรถ ' + machineId + ' เข้าฐานข้อมูลเครื่องจักรแล้ว' : ''), job_id: job.job_id, machineRegistered: reg2 === 'created' }, isRawObject);
     }
 
     var jobId = nextMaintJobId_(sh);
-    fields.job_id = jobId; fields.status = 'assigned'; fields.assigned_by = actor; fields.assigned_at = now;
+    fields.job_id = jobId; fields.status = assignedTo ? 'accepted' : 'pending'; fields.assigned_by = actor; fields.assigned_at = now;
+    if (assignedTo) fields.accepted_at = now; // r21: จ่ายงานแล้วถือว่ารับงานอัตโนมัติ
     appendRowByObject(sh, fields);
+    writeMaintTextFields_(sh, sh.getLastRow(), fields);
     var reg = registerMachineIfMissing_(p, actor);
-    var msg = 'จ่ายงาน ' + jobId + ' ให้ ' + team.join(', ') + (team.length > 1 ? ' (ทีม ' + team.length + ' คน)' : '') + ' แล้ว';
+    var msg = assignedTo
+      ? 'จ่ายงาน ' + jobId + ' ให้ ' + team.join(', ') + (team.length > 1 ? ' (ทีม ' + team.length + ' คน)' : '') + ' แล้ว (สถานะ: รับงานแล้ว)'
+      : 'บันทึกงาน ' + jobId + ' แล้ว (สถานะ: รอจ่ายงาน — ยังไม่ได้เลือกช่าง)';
     if (reg === 'created') msg += '\nและเพิ่มรถ ' + machineId + ' เข้าฐานข้อมูลเครื่องจักรแล้ว';
     return responseJSON({ status: 'success', message: msg, job_id: jobId, machineRegistered: reg === 'created' }, isRawObject);
   } catch (e) {
@@ -2940,7 +2975,7 @@ function checkMachineExists(machineId, isRawObject) {
     var r = rows[0];
     return responseJSON({ status: 'success', exists: true, machine: {
       machineId: String(ciGet(r, 'machine_id') || ''), model: String(ciGet(r, 'model') || ''),
-      customer: String(ciGet(r, 'customer') || ''), phone: String(ciGet(r, 'phone_number') || ''),
+      customer: String(ciGet(r, 'customer') || ''), customerId: String(ciGet(r, 'customer_id') || ''), phone: String(ciGet(r, 'phone_number') || ''),
       currentHours: Number(ciGet(r, 'current_hours')) || 0
     } }, isRawObject);
   } catch (e) {
