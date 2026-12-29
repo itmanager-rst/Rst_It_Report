@@ -283,6 +283,13 @@ function doPost(e) {
       }
     }
     
+    // 📊 [NEW] บันทึกประวัติใบขอซื้อลงฐานข้อมูล DB-PR-HISTORY (สำหรับ Dashboard)
+    try {
+      logPRHistory(itemsToRecord, { skipLock: true });
+    } catch (histErr) {
+      console.error("logPRHistory error: " + histErr);
+    }
+
     SpreadsheetApp.flush();
     return ContentService.createTextOutput(JSON.stringify({"status": "success"}))
       .setMimeType(ContentService.MimeType.JSON);
@@ -295,7 +302,10 @@ function doPost(e) {
   }
 }
 
-function doGet() {
+function doGet(e) {
+  // 📊 [NEW] API สำหรับหน้า dashboard.html
+  if (e && e.parameter && e.parameter.action === 'dashboard') return getDashboardResponse(e);
+
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheetMaster = ss.getSheetByName("Master_Parts") || ss.getSheetByName("MasterParts") || ss.getSheets()[0]; 
   var sheetSME = ss.getSheetByName("SME_List") || ss.getSheetByName("Config") || ss.getSheets()[1]; 
@@ -474,3 +484,225 @@ function doGet() {
   return ContentService.createTextOutput(JSON.stringify(responseData))
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+/* =====================================================================
+ *  📊 [NEW] HISTORY DB — ฐานข้อมูลประวัติใบขอซื้อ + API Dashboard
+ *  ครั้งแรกหลังวางโค้ด: รัน setupHistoryDB() 1 ครั้ง แล้ว Deploy > New version
+ * ===================================================================== */
+
+// ฐานข้อมูลประวัติ (สร้างไว้ในโฟลเดอร์ ASSET-PULSE แล้ว)
+const HISTORY_DB_ID = '1V_hANOYRgxFouFArow2C9mhXAwlRpwV2hPGQXEb8ZDY';
+// ฐานข้อมูลหลักของระบบเดิม (DB-ASSET-PULSE) — ใช้อ่าน SME_List / Sheet1
+const MAIN_DB_ID    = '1OULfZUQ6ZZYwp1ayOvjbi-IOlXaq-MCT_b68Sm-BJnI';
+
+const HIST_TZ = 'Asia/Bangkok';
+const SH_ITEMS = 'PR_Items';
+const SH_DOCS  = 'PR_Docs';
+const SH_BR    = 'Branches';
+
+const ITEM_HEADERS = ['Submission ID','Timestamp','วันที่','เดือน','เลขที่เอกสาร','รหัสสาขา','สาขา','ผู้คีย์',
+  'ลำดับในใบ','รหัสอะไหล่','ชื่ออะไหล่','Stock สาขา','Stock HQ','Min HQ','จำนวนขอซื้อ','หมายเหตุ','Action (Auto)','สถานะ'];
+const DOC_HEADERS = ['Submission ID','Timestamp','วันที่','เดือน','เลขที่เอกสาร','รหัสสาขา','สาขา','ผู้คีย์',
+  'จำนวนรายการ','จำนวนชิ้นรวม','รายการโอนสต๊อก HQ','รายการสั่งซื้อ','รายการลูกค้าสั่ง','รายการเติมสต๊อก','สถานะ'];
+
+/* ------------------------------------------------------------------ */
+/*  1) บันทึกประวัติ — เรียกจาก doPost                                  */
+/* ------------------------------------------------------------------ */
+function logPRHistory(items, opt) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  // ปุ่ม Export Excel ก็ POST มาเหมือนกัน — ไม่นับเป็นการส่งใบขอซื้อ
+  if (items[0] && items[0].action === 'export_excel') return;
+
+  opt = opt || {};
+  // ถูกเรียกจาก doPost ซึ่งถือ ScriptLock อยู่แล้ว → ส่ง skipLock: true เพื่อไม่ให้รอล็อกซ้อน
+  const lock = opt.skipLock ? null : LockService.getScriptLock();
+  if (lock) lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.openById(HISTORY_DB_ID);
+    const shItems = ensureSheet_(ss, SH_ITEMS, ITEM_HEADERS);
+    const shDocs  = ensureSheet_(ss, SH_DOCS, DOC_HEADERS);
+
+    const now = opt.timestamp instanceof Date ? opt.timestamp : new Date();
+    const dateStr  = Utilities.formatDate(now, HIST_TZ, 'yyyy-MM-dd');
+    const monthStr = Utilities.formatDate(now, HIST_TZ, 'yyyy-MM');
+    const subId = opt.submissionId || (Utilities.formatDate(now, HIST_TZ, 'yyyyMMdd-HHmmss') + '-' + Utilities.getUuid().slice(0, 4));
+    const status = opt.status || 'ส่งแล้ว';
+
+    // จัดกลุ่มตามเลขที่เอกสาร (ปกติ 1 การส่ง = 1 ใบ)
+    const groups = {};
+    items.forEach(function (it) {
+      const doc = String(it.docCode || '').trim() || '(ไม่มีเลขที่)';
+      (groups[doc] = groups[doc] || []).push(it);
+    });
+
+    const itemRows = [], docRows = [];
+    Object.keys(groups).forEach(function (doc) {
+      const list = groups[doc];
+      const first = list[0];
+      const brCode = doc.replace(/[0-9].*$/, '') || '';
+      let qtySum = 0, nTransfer = 0, nBuy = 0, nCustomer = 0, nRestock = 0;
+
+      list.forEach(function (it, i) {
+        const qty = toNum_(it.quantity);
+        qtySum += qty;
+        if (it.autoAction === 'โอนสต๊อก HQ') nTransfer++; else nBuy++;
+        if (it.remarks === 'ลูกค้าสั่ง') nCustomer++; else nRestock++;
+        itemRows.push([
+          subId, now, "'" + dateStr, "'" + monthStr, doc, brCode, String(it.branch || ''), String(it.recorder || ''),
+          i + 1, "'" + String(it.partId || ''), String(it.partName || ''),
+          toNum_(it.stockBranch), toNum_(it.stockHQ), toNum_(it.minHQ), qty,
+          String(it.remarks || ''), String(it.autoAction || ''), status
+        ]);
+      });
+
+      docRows.push([
+        subId, now, "'" + dateStr, "'" + monthStr, doc, brCode, String(first.branch || ''), String(first.recorder || ''),
+        list.length, qtySum, nTransfer, nBuy, nCustomer, nRestock, status
+      ]);
+    });
+
+    appendRows_(shItems, itemRows);
+    appendRows_(shDocs, docRows);
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  2) API สำหรับ Dashboard — doGet?action=dashboard&from=&to=&branch=  */
+/* ------------------------------------------------------------------ */
+function getDashboardResponse(e) {
+  const p = (e && e.parameter) || {};
+  let out;
+  try {
+    out = getDashboardData_(p.from, p.to, p.branch);
+  } catch (err) {
+    out = { ok: false, error: String(err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function getDashboardData_(from, to, branch) {
+  const ss = SpreadsheetApp.openById(HISTORY_DB_ID);
+  const sh = ensureSheet_(ss, SH_ITEMS, ITEM_HEADERS);
+  const branches = readBranches_(ss);
+
+  const last = sh.getLastRow();
+  const rows = last > 1 ? sh.getRange(2, 1, last - 1, ITEM_HEADERS.length).getValues() : [];
+
+  // คอลัมน์แบบ array เพื่อลดขนาด payload
+  const cols = ['sub','ts','date','doc','code','branch','recorder','line','partId','partName',
+                'stockBranch','stockHQ','minHQ','qty','remarks','action','status'];
+  const data = [];
+  rows.forEach(function (r) {
+    if (!r[0] && !r[4]) return;
+    const ts = r[1] instanceof Date ? r[1] : new Date(r[1]);
+    const d  = isNaN(ts) ? String(r[2]) : Utilities.formatDate(ts, HIST_TZ, 'yyyy-MM-dd');
+    if (from && d < from) return;
+    if (to && d > to) return;
+    if (branch && String(r[6]) !== branch) return;
+    data.push([
+      String(r[0]), isNaN(ts) ? '' : Utilities.formatDate(ts, HIST_TZ, "yyyy-MM-dd'T'HH:mm:ss"), d,
+      String(r[4]), String(r[5]), String(r[6]), String(r[7]), toNum_(r[8]), String(r[9]), String(r[10]),
+      toNum_(r[11]), toNum_(r[12]), toNum_(r[13]), toNum_(r[14]), String(r[15]), String(r[16]), String(r[17])
+    ]);
+  });
+
+  return {
+    ok: true,
+    generatedAt: Utilities.formatDate(new Date(), HIST_TZ, "yyyy-MM-dd'T'HH:mm:ss"),
+    branches: branches,
+    cols: cols,
+    rows: data
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  3) ตั้งค่าครั้งแรก — รันมือ 1 ครั้งจาก Editor                        */
+/* ------------------------------------------------------------------ */
+function setupHistoryDB() {
+  const ss = SpreadsheetApp.openById(HISTORY_DB_ID);
+  ensureSheet_(ss, SH_ITEMS, ITEM_HEADERS);
+  ensureSheet_(ss, SH_DOCS, DOC_HEADERS);
+
+  // ซิงค์รายชื่อสาขา + รหัส จาก SME_List (คอลัมน์ B=สาขา, C=รหัส)
+  const sme = SpreadsheetApp.openById(MAIN_DB_ID).getSheetByName('SME_List');
+  if (sme && sme.getLastRow() > 1) {
+    const vals = sme.getRange(2, 2, sme.getLastRow() - 1, 2).getValues();
+    const seen = {}, out = [];
+    vals.forEach(function (v) {
+      const name = String(v[0]).trim(), code = String(v[1]).trim();
+      if (name && !seen[name]) { seen[name] = 1; out.push([name, code]); }
+    });
+    const br = ensureSheet_(ss, SH_BR, ['สาขา', 'รหัส']);
+    if (br.getLastRow() > 1) br.getRange(2, 1, br.getLastRow() - 1, 2).clearContent();
+    if (out.length) br.getRange(2, 1, out.length, 2).setValues(out);
+  }
+  Logger.log('✅ HistoryDB พร้อมใช้งาน: ' + ss.getUrl());
+}
+
+/**
+ * (ไม่บังคับ) ดึงข้อมูลที่ค้างอยู่ใน Sheet1 / "backup Sheet1" ของระบบเดิมเข้าฐานข้อมูลประวัติ
+ * คอลัมน์เดิม: A ลำดับ | B วันเวลา | C สาขา | D รหัส | E ชื่อ | F Stockเดิม | G จำนวน | H ผู้คีย์ | I หมายเหตุ | J เลขที่เอกสาร
+ */
+function backfillFromOldSheets() {
+  const main = SpreadsheetApp.openById(MAIN_DB_ID);
+  ['backup Sheet1', 'Sheet1'].forEach(function (name) {
+    const sh = main.getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) return;
+    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues();
+    const byDoc = {};
+    vals.forEach(function (r) {
+      if (!r[3]) return;
+      const doc = String(r[9] || '').trim() || ('BACKFILL-' + name);
+      (byDoc[doc] = byDoc[doc] || { ts: parseOldDate_(r[1]), items: [] }).items.push({
+        docCode: doc, branch: r[2], partId: r[3], partName: r[4], stockBranch: r[5],
+        stockHQ: 0, minHQ: 0, quantity: r[6], recorder: r[7], remarks: r[8], autoAction: ''
+      });
+    });
+    Object.keys(byDoc).forEach(function (doc) {
+      logPRHistory(byDoc[doc].items, { timestamp: byDoc[doc].ts || new Date(), status: 'นำเข้าย้อนหลัง' });
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
+function ensureSheet_(ss, name, headers) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers])
+      .setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function appendRows_(sh, rows) {
+  if (!rows.length) return;
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+}
+
+function readBranches_(ss) {
+  const sh = ss.getSheetByName(SH_BR);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues()
+    .filter(function (r) { return r[0]; })
+    .map(function (r) { return { name: String(r[0]), code: String(r[1]) }; });
+}
+
+function toNum_(v) {
+  const n = parseFloat(String(v).replace(/,/g, ''));
+  return isNaN(n) ? 0 : n;
+}
+
+function parseOldDate_(v) {
+  if (v instanceof Date) return v;
+  // รูปแบบ "9/11/2026, 16:29:44" (วัน/เดือน/ปี) — รองรับปี พ.ศ. ด้วย
+  const m = String(v).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\D+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  let y = +m[3]; if (y > 2400) y -= 543;
+  return new Date(y, +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0));
+} 
