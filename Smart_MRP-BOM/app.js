@@ -3978,8 +3978,99 @@ function renderShopfloor(){
 }
 
 /* ======================= VIEW: STOCK ======================= */
-function renderStock(){
+/* ======================= สต็อกทุกรายการจาก ECOUNT (แท็บในหน้าคลังวัตถุดิบ) =======================
+ * มีทุกรหัสในรายงานสินค้าคงคลัง รวมรหัสที่ยังไม่ได้อยู่ในทะเบียนวัตถุดิบหรือสินค้าของระบบนี้ */
+const NO_GROUP = 'ยังไม่ระบุกลุ่มใน ECOUNT';
+const ALL_STOCK_PAGE = 200;
+const allStock = { data:null, key:'', error:'', loading:false, group:'', status:'all', search:'', limit:ALL_STOCK_PAGE };
+function allStockKey(){ return state.hubInfo? String(state.hubInfo.fetchedAt) : ''; }
+function loadAllStock(){
+  if(allStock.loading) return;
+  allStock.loading = true; allStock.error = '';
+  planningCall({action:'planningStock'}).then(function(res){ allStock.data = res.data; allStock.key = allStockKey(); })
+    .catch(function(err){ const m = String(err.message||err); allStock.error = /ไม่รู้จักคำสั่ง/.test(m)? 'หลังบ้านยังเป็นรุ่นเดิม ต้องวาง Code.gs รุ่นใหม่ใน Apps Script แล้วทำให้ใช้งานได้เป็นเวอร์ชันใหม่ก่อน' : m; })
+    .then(function(){ allStock.loading = false; if(ui.view==='stock' && ui.stockTab!=='materials') render(); });
+}
+// รหัสที่เบิกในระบบนี้หลังวันของรายงาน แสดงยอดหลังหักเบิก ให้ตรงกับแท็บวัตถุดิบ
+function allStockQty(x){ const h = state.hubInfo && state.hubInfo.items[x.id]; return x.qty-(h && h.used || 0); }
+function allStockStatus(x){ const q = allStockQty(x); return q<0? 'neg' : q===0? 'zero' : x.min>0 && q<x.min? 'low' : 'ok'; }
+const ALL_STOCK_STATUS = [['all','ทุกสถานะ'],['has','มีของ'],['low','ต่ำกว่าขั้นต่ำ'],['zero','หมด'],['neg','ติดลบ'],['old','ยอดเก่า']];
+function allStockMatch(x, status){ const s = allStockStatus(x); return status==='all' || (status==='has'? allStockQty(x)>0 : status==='old'? !!x.oldAt : s===status); }
+function allStockRows(ignoreGroup){
+  const q = allStock.search.trim().toLowerCase();
+  return allStock.data.items.filter(function(x){
+    return (ignoreGroup || !allStock.group || (x.group||NO_GROUP)===allStock.group) && allStockMatch(x, allStock.status) && (!q || (x.id+' '+x.name).toLowerCase().indexOf(q)>=0);
+  });
+}
+function qtyText(n){ return n.toLocaleString('th-TH',{maximumFractionDigits:2}); }
+function stockTabs(){
+  const all = ui.stockTab!=='materials';
+  const n = allStock.data? ' ('+fmtNum(allStock.data.items.length)+')' : '';
+  return el('<div class="tabs-row"><button class="tab-btn'+(all?' active':'')+'" data-stocktab="all">สต็อกทุกรายการ'+n+'</button><button class="tab-btn'+(all?'':' active')+'" data-stocktab="materials">วัตถุดิบในสูตร & ขอซื้อ</button></div>');
+}
+function renderAllStock(){
   const wrap = document.createElement('div');
+  wrap.appendChild(stockTabs());
+  if(!allStock.data || (allStock.key!==allStockKey() && !allStock.error)) loadAllStock();
+  if(!allStock.data){
+    wrap.appendChild(el('<div class="card"><div class="card-head"><div><h2>'+(allStock.error? 'ดึงสต็อกทุกรายการไม่สำเร็จ' : 'กำลังดึงสต็อกทุกรายการ...')+'</h2><p>'+esc(allStock.error)+'</p></div>'+(allStock.error? '<button class="btn sm" id="allStockRetry">ลองใหม่</button>' : '')+'</div></div>'));
+  } else {
+    const items = allStock.data.items;
+    const noGroup = items.filter(function(x){ return !x.group; }).length;
+    wrap.appendChild(hubBar(items, fmtNum(items.length)+' รหัส'+(noGroup? ' ในจำนวนนี้ '+fmtNum(noGroup)+' รหัสยังไม่ระบุกลุ่มใน ECOUNT' : '')));
+    const tiles = el('<div class="grid grid-4"></div>');
+    tiles.innerHTML = [['all','รายการทั้งหมด',''],['has','มีของ','good'],['low','ต่ำกว่าขั้นต่ำ','warning'],['neg','ติดลบ','critical']].map(function(t){
+      return '<div class="stat-tile kpi-filter'+(allStock.status===t[0]?' active':'')+'" data-allstatus="'+t[0]+'"><div class="label">'+t[1]+'</div><div class="value"'+(t[2]? ' style="color:var(--'+t[2]+')"' : '')+'>'+fmtNum(items.filter(function(x){ return allStockMatch(x,t[0]); }).length)+'</div><div class="delta">จาก '+fmtNum(items.length)+' รหัสใน ECOUNT</div></div>'; }).join('');
+    wrap.appendChild(tiles);
+    const card = el('<div class="card" style="margin-top:16px"><div class="card-head"><div><h2 id="allStockTitle"></h2></div><div class="btn-row"><button class="btn sm" id="allStockCsv">⇩ CSV</button></div></div>'+
+      '<div class="form-grid" style="margin:0 16px 12px"><div class="field"><label>กลุ่มสินค้า</label><select id="allStockGroup"></select></div>'+
+      '<div class="field"><label>ค้นหา (รหัสหรือชื่อสินค้า)</label><input class="search-input" id="allStockSearch" placeholder="พิมพ์รหัสหรือชื่อสินค้า..." value="'+esc(allStock.search)+'"/></div>'+
+      '<div class="field"><label>สถานะ</label><select id="allStockStatus">'+ALL_STOCK_STATUS.map(function(s){ return '<option value="'+s[0]+'"'+(allStock.status===s[0]?' selected':'')+'>'+s[1]+'</option>'; }).join('')+'</select></div></div>'+
+      '<div class="table-wrap"></div><div id="allStockMore" style="padding:12px 16px;text-align:center"></div></div>');
+    wrap.appendChild(card);
+    drawAllStock(card);
+  }
+  wrap.addEventListener('click', function(e){
+    const tile = e.target.closest('[data-allstatus]');
+    if(tile){ allStock.status = tile.dataset.allstatus; allStock.limit = ALL_STOCK_PAGE; render(); return; }
+    if(e.target.id==='allStockRetry'){ allStock.error=''; loadAllStock(); render(); return; }
+    if(e.target.id==='allStockMoreBtn'){ allStock.limit += ALL_STOCK_PAGE; drawAllStock(wrap); return; }
+    if(e.target.id==='allStockCsv') showExportModal('stock_all.csv', ['รหัส','ชื่อสินค้า','กลุ่มสินค้า','คงเหลือ','ขั้นต่ำ','ยอดเก่าของวันที่'], allStockRows().map(function(x){ return [x.id,x.name,x.group||NO_GROUP,allStockQty(x),x.min,x.oldAt.slice(0,10)]; }));
+  });
+  // วาดเฉพาะตาราง ช่องค้นหาจึงไม่หลุดโฟกัสระหว่างพิมพ์
+  wrap.addEventListener('input', function(e){ if(e.target.id==='allStockSearch'){ allStock.search = e.target.value; allStock.limit = ALL_STOCK_PAGE; drawAllStock(wrap); } });
+  wrap.addEventListener('change', function(e){
+    if(e.target.id==='allStockGroup'){ allStock.group = e.target.value; allStock.limit = ALL_STOCK_PAGE; drawAllStock(wrap); }
+    if(e.target.id==='allStockStatus'){ allStock.status = e.target.value; allStock.limit = ALL_STOCK_PAGE; render(); }
+  });
+  return wrap;
+}
+function drawAllStock(root){
+  const count = {}, rows = allStockRows();
+  allStockRows(true).forEach(function(x){ const g = x.group||NO_GROUP; count[g] = (count[g]||0)+1; });
+  const names = {}; allStock.data.items.forEach(function(x){ names[x.group||NO_GROUP] = 1; });
+  const groups = Object.keys(names).sort(function(a,b){ return (a===NO_GROUP)-(b===NO_GROUP) || a.localeCompare(b,'th'); });
+  root.querySelector('#allStockGroup').innerHTML = '<option value="">ทุกกลุ่ม ('+fmtNum(allStockRows(true).length)+')</option>'+groups.map(function(g){ return '<option value="'+esc(g)+'"'+(allStock.group===g?' selected':'')+'>'+esc(g)+' ('+fmtNum(count[g]||0)+')</option>'; }).join('');
+  root.querySelector('#allStockTitle').textContent = (allStock.group||'สต็อกทุกกลุ่มสินค้า')+' '+fmtNum(rows.length)+' รายการ';
+  const pill = { neg:['critical','ติดลบ'], zero:['neutral','หมด'], low:['warning','ต่ำกว่าขั้นต่ำ'], ok:['good','มีของ'] };
+  // เรียงตามกลุ่ม และคั่นหัวกลุ่มเมื่อดูทุกกลุ่มพร้อมกัน
+  const sorted = allStock.group? rows : groups.reduce(function(out, g){ return out.concat(rows.filter(function(x){ return (x.group||NO_GROUP)===g; })); }, []);
+  let last = null;
+  root.querySelector('.table-wrap').innerHTML = '<table><thead><tr><th class="th-num">ลำดับ</th><th>รหัส</th><th>ชื่อสินค้า</th><th class="th-num">คงเหลือ</th><th class="th-num">ขั้นต่ำ</th><th>สถานะ</th></tr></thead><tbody>'+
+    (sorted.slice(0, allStock.limit).map(function(x, i){
+      const g = x.group||NO_GROUP, p = pill[allStockStatus(x)], mat = materialById(x.id)||productById(x.id);
+      const head = !allStock.group && g!==last? '<tr><td colspan="6" style="background:var(--surface-2);font-weight:700">'+esc(g)+' <span class="helptext">'+fmtNum(count[g])+' รายการ</span></td></tr>' : '';
+      last = g;
+      return head+'<tr><td class="num mono">'+(i+1)+'</td><td class="mono">'+esc(x.id)+'</td><td>'+esc(x.name||'ไม่มีชื่อในรายงาน')+'</td><td class="num mono" style="font-weight:700">'+qtyText(allStockQty(x))+(mat && mat.unit? ' '+esc(mat.unit) : '')+(x.oldAt? '<div class="helptext" style="margin-top:2px;color:var(--critical);font-weight:400">ยอดเก่า '+hubStampText(x.oldAt)+'</div>' : '')+'</td>'+
+        '<td class="num mono">'+(x.min>0? qtyText(x.min) : '-')+'</td><td><span class="pill '+p[0]+'"><span class="dot"></span>'+p[1]+'</span></td></tr>';
+    }).join('') || '<tr><td colspan="6" class="helptext" style="padding:16px">ไม่พบรายการตามเงื่อนไขนี้</td></tr>')+'</tbody></table>';
+  root.querySelector('#allStockMore').innerHTML = sorted.length>allStock.limit? '<button class="btn sm" id="allStockMoreBtn">แสดงเพิ่ม (เห็นแล้ว '+fmtNum(allStock.limit)+' จาก '+fmtNum(sorted.length)+')</button>' : '';
+}
+
+function renderStock(){
+  if(ui.stockTab!=='materials') return renderAllStock();
+  const wrap = document.createElement('div');
+  wrap.appendChild(stockTabs());
   const editable = canEdit('stock');
 
   const isAdmin = ui.role==='admin';
@@ -4148,7 +4239,12 @@ function renderStock(){
     }
   });
   wrap.addEventListener('input', function(e){
-    if(e.target.id==='stockSearch'){ ui.stockSearch = e.target.value; render(); return; }
+    if(e.target.id==='stockSearch'){
+      const at = e.target.selectionStart;
+      ui.stockSearch = e.target.value; render();
+      const box = document.getElementById('stockSearch'); if(box){ box.focus(); box.setSelectionRange(at, at); } // วาดหน้าใหม่แล้วพิมพ์ต่อได้
+      return;
+    }
   });
   wrap.addEventListener('change', function(e){
     if(e.target.id==='stockStatusFilter'){ ui.stockFilter = e.target.value; render(); return; }
@@ -5488,15 +5584,14 @@ function hubOrdersWarning(){
   if(o.error) return 'อ่านใบสั่งซื้อจาก Data Hub ไม่ได้: '+esc(o.error);
   return o.staleDays>2? 'รายงานใบสั่งซื้อถึง '+hubStampText(o.asOf)+' และการรับของถึง '+hubStampText(o.receiptAsOf)+' เก่ากว่าสต็อก '+o.staleDays+' วัน ควรส่งเข้า Data Hub ใหม่ก่อนสั่งซื้อ' : '';
 }
-function hubBar(list){
+function hubBar(list, summary){
   const h = state.hubInfo;
   const bar = el('<div class="card" style="margin-bottom:16px;padding:12px 16px"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between"><div id="hubText"></div><div class="btn-row"></div></div></div>');
   const text = bar.querySelector('#hubText');
   if(h && h.asOf){
     const found = list.filter(function(x){ return h.items[x.id]; });
     const neg = found.filter(function(x){ return h.items[x.id].qty<0; }).length;
-    text.innerHTML = '<b>ยอดคงเหลือจาก ECOUNT ผ่าน Data Hub ('+esc(h.company)+') ณ '+hubStampText(h.asOf)+'</b><div class="helptext">พบ '+found.length+' จาก '+list.length+' รหัส'+
-      (neg? ' ติดลบ '+neg+' รหัส' : '')+(h.error? ' <span style="color:var(--critical)">ดึงรอบล่าสุดไม่ได้ แสดงยอดที่ดึงไว้ก่อนหน้า: '+esc(h.error)+'</span>' : '')+'</div>'+(hubOrdersWarning()? '<div class="helptext" style="color:var(--critical)">'+hubOrdersWarning()+'</div>' : '');
+    text.innerHTML = '<b>ยอดคงเหลือจาก ECOUNT ผ่าน Data Hub ('+esc(h.company)+') ณ '+hubStampText(h.asOf)+'</b><div class="helptext">'+(summary || 'พบ '+found.length+' จาก '+list.length+' รหัส'+(neg? ' ติดลบ '+neg+' รหัส' : ''))+(h.error? ' <span style="color:var(--critical)">ดึงรอบล่าสุดไม่ได้ แสดงยอดที่ดึงไว้ก่อนหน้า: '+esc(h.error)+'</span>' : '')+'</div>'+(hubOrdersWarning()? '<div class="helptext" style="color:var(--critical)">'+hubOrdersWarning()+'</div>' : '');
   } else {
     text.innerHTML = '<b style="color:var(--critical)">ยังไม่ได้ยอดจาก Data Hub</b><div class="helptext">ตัวเลขด้านล่างเป็นยอดที่บันทึกในระบบนี้'+(h && h.error? ' ('+esc(h.error)+')' : '')+'</div>';
   }
@@ -5634,6 +5729,7 @@ document.getElementById('resetBtn').addEventListener('click', function(){
   document.getElementById('modalCancel').addEventListener('click', closeModal);
   document.getElementById('confirmReset').addEventListener('click', function(){ closeModal(); resetData(); });
 });
+document.getElementById('viewRoot').addEventListener('click', function(e){ const t = e.target.closest('[data-stocktab]'); if(t){ ui.stockTab = t.dataset.stocktab; render(); } });
 document.getElementById('menuBtn').addEventListener('click', function(){ document.getElementById('sidebar').classList.toggle('open'); });
 document.getElementById('syncStatusTag').addEventListener('click', function(){ ui.view='settings'; ui.settingsTab='integrations'; render(); });
 
