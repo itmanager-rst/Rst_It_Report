@@ -1,0 +1,1550 @@
+/**
+ * AgriForge MRP — Google Sheets Backend (Apps Script Web App)
+ * ---------------------------------------------------------------
+ * ทำหน้าที่เป็นฐานข้อมูล (เก็บทุกตารางเป็นชีตแยก อ่านง่าย แก้ผ่าน Sheet ได้โดยตรง)
+ * และเป็น "proxy" สำหรับเชื่อมต่อ ECOUNT API (เก็บ credential ไว้ฝั่งเซิร์ฟเวอร์
+ * ผ่าน Script Properties เท่านั้น — ไม่เปิดเผยใน HTML ที่ publish บน GitHub Pages)
+ *
+ * วิธีติดตั้ง: ดู README.md ในโฟลเดอร์นี้ / โฟลเดอร์หลักของ repo
+ */
+
+/* ======================= CONFIG ======================= */
+const SHEETS = {
+  materials: 'Materials',
+  products: 'Products',
+  bom: 'BOM',
+  workOrders: 'WorkOrders',
+  dailyLogs: 'DailyLogs',
+  purchaseRequests: 'PurchaseRequests',
+  prItems: 'PRItems',
+  stockLog: 'StockLog',
+  sales: 'Sales',
+  purchasePriceHistory: 'PurchasePriceHistory', // imported from the app's "สถานะการซื้อ" Excel-import feature
+  lists: 'Lists',      // categories / materialCategories / departments / productionSteps
+  settings: 'Settings', // key-value: webhookUrl, nextWoSeq, nextPrSeq, nextSoSeq, nextLogSeq
+};
+
+const COLS = {
+  // Round Q: added purchaseUnit/purchaseToUsageRatio — lets a material's purchase price (manual or
+  // imported history) be denominated in a different unit than the one BOM lines consume it in (e.g.
+  // ซื้อเป็นราคา/กก. แต่ใช้ในสูตรเป็น/ชิ้น). Also backfilled minOrderQty (Round H, ฝ่ายจัดซื้อ's "จำนวน
+  // สั่งซื้อขั้นต่ำ" field) which had never been added here at all. Same standing gotcha as products:
+  // this list must be kept in sync with the client's material data model or auto-sync silently drops
+  // whatever's missing here.
+  materials: ['id','name','category','unit','unitCost','stock','min','safety','supplier','minOrderQty','purchaseUnit','purchaseToUsageRatio','costOverride','bulkUnit','bulkCost','yieldQty','yieldUnit','wastePct'],
+  // Round N: replaced the old flat laborWeld/laborAssemble/overhead columns (pre-per-step-labor data
+  // model) with the fields the app has actually used since earlier rounds — overheadPct, lotSize,
+  // wipItem, and laborByStep (serialized as a JSON string, since production steps are user-configurable
+  // so a fixed per-step column layout can't work). Sheets that predate this still have the old columns'
+  // data sitting in now-unused trailing cells — harmless, just orphaned — sheet_() re-syncs the header
+  // row text to match this array on every call so the labels never go stale even on an existing sheet.
+  products: ['id','name','category','active','unit','price','markupPct','scrapPct','overheadPct','lotSize','wipItem','usableAsMaterial','laborByStep','stock'],
+  bom: ['productId','materialId','qty','steps'],
+  workOrders: ['id','productId','targetQty','lotNo','status','started','created','due'],
+  dailyLogs: ['id','date','woId','step','qty','defect'],
+  purchaseRequests: ['id','requestedDate','status','approvedDate'],
+  prItems: ['prId','materialId','qty'],
+  stockLog: ['date','materialId','type','qty','ref'],
+  sales: ['id','date','productId','qty'],
+  purchasePriceHistory: ['materialId','date','price','supplier','qty','ref'],
+  lists: ['type','value','order'],
+  settings: ['key','value'],
+};
+
+/* ======================= ENTRY POINTS ======================= */
+function doGet(e) {
+  const action = (e.parameter && e.parameter.action) || 'getState';
+  try {
+    if (action.indexOf('planning') === 0) return planningGet_(e);
+    if (action === 'getState') return jsonOut(planningGetState_());
+    if (action === 'ping') return jsonOut({ ok: true, message: 'AgriForge MRP backend พร้อมใช้งาน' });
+    return jsonOut({ ok: false, message: 'ไม่รู้จัก action: ' + action });
+  } catch (err) {
+    return jsonOut({ ok: false, message: String(err) });
+  }
+}
+
+function doPost(e) {
+  // ใช้ Content-Type: text/plain ฝั่ง client เพื่อเลี่ยง CORS preflight (Apps Script ไม่รองรับ OPTIONS)
+  let body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return jsonOut({ ok: false, message: 'อ่าน request body ไม่ได้: ' + err }); }
+  const action = body.action || 'saveState';
+  try {
+    if (action.indexOf('planning') === 0) return jsonOut(planningPost_(body));
+    if (action === 'saveState') return jsonOut(planningSafeSave_(body.state, body.baseRev));
+    if (action === 'ecountTest') return jsonOut(ecountTest());
+    if (action === 'ecountSavePR') return jsonOut(ecountSavePurchaseRequests(body.purchaseRequests || []));
+    if (action === 'ecountCreatePR') return jsonOut(ecountCreatePurchaseRequestRows(body.prId, body.headers || [], body.rows || []));
+    return jsonOut({ ok: false, message: 'ไม่รู้จัก action: ' + action });
+  } catch (err) {
+    return jsonOut({ ok: false, message: String(err) });
+  }
+}
+
+function jsonOut(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ======================= SHEET HELPERS ======================= */
+function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
+
+function sheet_(name, cols) {
+  const ss = ss_();
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.appendRow(cols);
+    sh.setFrozenRows(1);
+  } else if (sh.getLastRow() === 0) {
+    sh.appendRow(cols);
+    sh.setFrozenRows(1);
+  } else {
+    // Keep row 1's header labels in sync with the current schema even on a pre-existing sheet — a
+    // code update that adds/renames/reorders columns (like Round N's Products schema change) would
+    // otherwise leave stale header text sitting over different data, since writeRows_/readRows_ always
+    // address columns positionally via `cols`, never by reading the header text itself.
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+  }
+  return sh;
+}
+
+function readRows_(name, cols) {
+  const sh = sheet_(name, cols);
+  const lastRow = sh.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sh.getRange(2, 1, lastRow - 1, cols.length).getValues();
+  return values
+    .filter(function (row) { return row.some(function (c) { return c !== '' && c !== null; }); })
+    .map(function (row) {
+      const obj = {};
+      cols.forEach(function (c, i) { obj[c] = row[i]; });
+      return obj;
+    });
+}
+
+function writeRows_(name, cols, rows) {
+  const sh = sheet_(name, cols);
+  const lastRow = sh.getLastRow();
+  const values = rows.map(function (r) { return cols.map(function (c) { return r[c] === undefined || r[c] === null ? '' : r[c]; }); });
+  // เขียนทับในคำสั่งเดียวโดยเติมแถวว่างแทนของเก่าที่เกิน ถ้าสคริปต์หยุดกลางทาง ชีตจะไม่ว่างเปล่า
+  while (values.length < lastRow - 1) values.push(cols.map(function () { return ''; }));
+  if (values.length) sh.getRange(2, 1, values.length, cols.length).setValues(values);
+}
+
+/* ======================= STATE <-> SHEETS ======================= */
+function getState() {
+  const materials = readRows_(SHEETS.materials, COLS.materials).map(function (m) {
+    const out = {
+      id: m.id, name: m.name, category: m.category, unit: m.unit,
+      unitCost: Number(m.unitCost) || 0, stock: Number(m.stock) || 0, min: Number(m.min) || 0,
+      safety: Number(m.safety) || 0, supplier: m.supplier, minOrderQty: Number(m.minOrderQty) || 0,
+      purchaseUnit: m.purchaseUnit || '',
+      purchaseToUsageRatio: (Number(m.purchaseToUsageRatio) > 0) ? Number(m.purchaseToUsageRatio) : 1,
+      costOverride: (m.costOverride === '' || m.costOverride === undefined || m.costOverride === null || isNaN(Number(m.costOverride)) || Number(m.costOverride) < 0) ? null : Number(m.costOverride),
+    };
+    if (m.bulkUnit) out.bulk = { bulkUnit: m.bulkUnit, bulkCost: Number(m.bulkCost) || 0, yieldQty: Number(m.yieldQty) || 0, yieldUnit: m.yieldUnit, wastePct: Number(m.wastePct) || 0 };
+    return out;
+  });
+
+  const bomByProduct = {};
+  readRows_(SHEETS.bom, COLS.bom).forEach(function (b) {
+    if (!bomByProduct[b.productId]) bomByProduct[b.productId] = [];
+    bomByProduct[b.productId].push({ materialId: b.materialId, qty: Number(b.qty) || 0, steps: String(b.steps || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean) });
+  });
+  const products = readRows_(SHEETS.products, COLS.products).map(function (p) {
+    let laborByStep = {};
+    try { laborByStep = p.laborByStep ? JSON.parse(p.laborByStep) : {}; } catch (e) { laborByStep = {}; }
+    const out = {
+      id: p.id, name: p.name, category: p.category, active: p.active === true || p.active === 'TRUE' || p.active === 'true',
+      unit: p.unit, price: Number(p.price) || 0, markupPct: Number(p.markupPct) || 0, scrapPct: Number(p.scrapPct) || 0,
+      overheadPct: (p.overheadPct === '' || p.overheadPct === undefined || p.overheadPct === null) ? 10 : Number(p.overheadPct),
+      lotSize: Number(p.lotSize) || 1, laborByStep: laborByStep,
+      stock: Number(p.stock) || 0, bom: bomByProduct[p.id] || [],
+    };
+    if (p.wipItem === true || p.wipItem === 'TRUE' || p.wipItem === 'true') out.wipItem = true;
+    out.usableAsMaterial = (p.usableAsMaterial === true || p.usableAsMaterial === 'TRUE' || p.usableAsMaterial === 'true');
+    return out;
+  });
+
+  const workOrders = readRows_(SHEETS.workOrders, COLS.workOrders).map(function (w) {
+    return { id: w.id, productId: w.productId, targetQty: Number(w.targetQty) || 0, lotNo: w.lotNo, status: w.status, started: w.started === true || w.started === 'TRUE' || w.started === 'true', created: w.created, due: w.due };
+  });
+
+  const dailyLogs = readRows_(SHEETS.dailyLogs, COLS.dailyLogs).map(function (l) {
+    return { id: l.id, date: l.date, woId: l.woId, step: l.step, qty: Number(l.qty) || 0, defect: Number(l.defect) || 0 };
+  });
+
+  const itemsByPr = {};
+  readRows_(SHEETS.prItems, COLS.prItems).forEach(function (it) {
+    if (!itemsByPr[it.prId]) itemsByPr[it.prId] = [];
+    itemsByPr[it.prId].push({ materialId: it.materialId, qty: Number(it.qty) || 0 });
+  });
+  const purchaseRequests = readRows_(SHEETS.purchaseRequests, COLS.purchaseRequests).map(function (r) {
+    return { id: r.id, requestedDate: r.requestedDate, status: r.status, approvedDate: r.approvedDate || null, items: itemsByPr[r.id] || [] };
+  });
+
+  const stockLog = readRows_(SHEETS.stockLog, COLS.stockLog).map(function (s) {
+    return { date: s.date, materialId: s.materialId, type: s.type, qty: Number(s.qty) || 0, ref: s.ref };
+  });
+
+  const sales = readRows_(SHEETS.sales, COLS.sales).map(function (s) {
+    return { id: s.id, date: s.date, productId: s.productId, qty: Number(s.qty) || 0 };
+  });
+
+  const purchasePriceHistory = readRows_(SHEETS.purchasePriceHistory, COLS.purchasePriceHistory).map(function (h) {
+    return { materialId: h.materialId, date: h.date, price: Number(h.price) || 0, supplier: h.supplier, qty: Number(h.qty) || 0, ref: h.ref };
+  });
+
+  const lists = readRows_(SHEETS.lists, COLS.lists);
+  const listOf = function (type) {
+    return lists.filter(function (l) { return l.type === type; })
+      .sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); })
+      .map(function (l) { return l.value; });
+  };
+
+  const settingsRows = readRows_(SHEETS.settings, COLS.settings);
+  const settingsMap = {};
+  settingsRows.forEach(function (s) { settingsMap[s.key] = s.value; });
+
+  return {
+    materials: materials, products: products, workOrders: workOrders, dailyLogs: dailyLogs,
+    purchaseRequests: purchaseRequests, stockLog: stockLog, sales: sales,
+    purchasePriceHistory: purchasePriceHistory,
+    categories: listOf('category'), materialCategories: listOf('materialCategory'),
+    departments: listOf('department'), productionSteps: listOf('productionStep'),
+    operators: listOf('operator'), projects: listOf('project'),
+    webhookUrl: settingsMap.webhookUrl || '',
+    nextWoSeq: Number(settingsMap.nextWoSeq) || 1,
+    nextPrSeq: Number(settingsMap.nextPrSeq) || 1,
+    nextSoSeq: Number(settingsMap.nextSoSeq) || 1,
+    nextLogSeq: Number(settingsMap.nextLogSeq) || 1,
+  };
+}
+
+function saveState(state) {
+  if (!state) throw new Error('ไม่มีข้อมูล state ส่งมา');
+
+  writeRows_(SHEETS.materials, COLS.materials, (state.materials || []).map(function (m) {
+    const b = m.bulk || {};
+    return {
+      id: m.id, name: m.name, category: m.category, unit: m.unit, unitCost: m.unitCost, stock: m.stock, min: m.min, safety: m.safety, supplier: m.supplier, minOrderQty: m.minOrderQty || 0,
+      purchaseUnit: m.purchaseUnit || '', purchaseToUsageRatio: (m.purchaseToUsageRatio > 0) ? m.purchaseToUsageRatio : 1,
+      costOverride: (typeof m.costOverride === 'number' && !isNaN(m.costOverride) && m.costOverride >= 0) ? m.costOverride : '',
+      bulkUnit: b.bulkUnit || '', bulkCost: b.bulkCost || '', yieldQty: b.yieldQty || '', yieldUnit: b.yieldUnit || '', wastePct: b.wastePct || '',
+    };
+  }));
+
+  writeRows_(SHEETS.products, COLS.products, (state.products || []).map(function (p) {
+    return {
+      id: p.id, name: p.name, category: p.category, active: !!p.active, unit: p.unit, price: p.price,
+      markupPct: p.markupPct, scrapPct: p.scrapPct,
+      overheadPct: (p.overheadPct === undefined || p.overheadPct === null) ? '' : p.overheadPct,
+      lotSize: p.lotSize || 1, wipItem: !!p.wipItem, usableAsMaterial: !!p.usableAsMaterial,
+      laborByStep: JSON.stringify(p.laborByStep || {}), stock: p.stock,
+    };
+  }));
+
+  const bomRows = [];
+  (state.products || []).forEach(function (p) {
+    (p.bom || []).forEach(function (b) { bomRows.push({ productId: p.id, materialId: b.materialId, qty: b.qty, steps: (b.steps || []).join(',') }); });
+  });
+  writeRows_(SHEETS.bom, COLS.bom, bomRows);
+
+  writeRows_(SHEETS.workOrders, COLS.workOrders, (state.workOrders || []).map(function (w) {
+    return { id: w.id, productId: w.productId, targetQty: w.targetQty, lotNo: w.lotNo, status: w.status, started: !!w.started, created: w.created, due: w.due };
+  }));
+
+  writeRows_(SHEETS.dailyLogs, COLS.dailyLogs, state.dailyLogs || []);
+
+  writeRows_(SHEETS.purchaseRequests, COLS.purchaseRequests, (state.purchaseRequests || []).map(function (r) {
+    return { id: r.id, requestedDate: r.requestedDate, status: r.status, approvedDate: r.approvedDate || '' };
+  }));
+  const prItemRows = [];
+  (state.purchaseRequests || []).forEach(function (r) {
+    (r.items || []).forEach(function (it) { prItemRows.push({ prId: r.id, materialId: it.materialId, qty: it.qty }); });
+  });
+  writeRows_(SHEETS.prItems, COLS.prItems, prItemRows);
+
+  writeRows_(SHEETS.stockLog, COLS.stockLog, state.stockLog || []);
+  writeRows_(SHEETS.sales, COLS.sales, state.sales || []);
+  writeRows_(SHEETS.purchasePriceHistory, COLS.purchasePriceHistory, state.purchasePriceHistory || []);
+
+  const listRows = [];
+  (state.categories || []).forEach(function (v, i) { listRows.push({ type: 'category', value: v, order: i }); });
+  (state.materialCategories || []).forEach(function (v, i) { listRows.push({ type: 'materialCategory', value: v, order: i }); });
+  (state.departments || []).forEach(function (v, i) { listRows.push({ type: 'department', value: v, order: i }); });
+  (state.productionSteps || []).forEach(function (v, i) { listRows.push({ type: 'productionStep', value: v, order: i }); });
+  // Round K: ผู้ปฏิบัติงาน/โครงการ now round-trip through Sheets too — previously these two lists
+  // were entirely absent from getState()/saveState(), so a getState() pull's response never included
+  // them (the client's syncPull merge already keeps the LOCAL value for any key genuinely missing
+  // from the response, so a same-browser refresh was never actually affected) — but a fresh browser/
+  // device relying on Sheets as the source of truth would never receive these lists at all. Fixed by
+  // treating them the same as the other master lists here.
+  (state.operators || []).forEach(function (v, i) { listRows.push({ type: 'operator', value: v, order: i }); });
+  (state.projects || []).forEach(function (v, i) { listRows.push({ type: 'project', value: v, order: i }); });
+  writeRows_(SHEETS.lists, COLS.lists, listRows);
+
+  writeRows_(SHEETS.settings, COLS.settings, [
+    { key: 'webhookUrl', value: state.webhookUrl || '' },
+    { key: 'nextWoSeq', value: state.nextWoSeq },
+    { key: 'nextPrSeq', value: state.nextPrSeq },
+    { key: 'nextSoSeq', value: state.nextSoSeq },
+    { key: 'nextLogSeq', value: state.nextLogSeq },
+  ]);
+}
+
+/* ======================= ECOUNT API PROXY =======================
+ * เก็บ credential ไว้ที่ Script Properties เท่านั้น (Project Settings ›
+ * Script Properties ใน Apps Script editor) — ห้ามใส่ในไฟล์ HTML ที่ publish
+ * บน GitHub Pages เพราะเป็นหน้าเว็บสาธารณะ ใครก็เปิดดู source ได้
+ *
+ * ต้องตั้งค่า Script Properties ต่อไปนี้ก่อนใช้งานจริง:
+ *   ECOUNT_COM_CODE     - รหัสบริษัทใน ECOUNT
+ *   ECOUNT_USER_ID      - user id ที่มีสิทธิ์เรียก API
+ *   ECOUNT_API_CERT_KEY - API Certification Key จากหน้า Setup > API 인증키 ใน ECOUNT
+ *   ECOUNT_LAN_TYPE     - (ไม่บังคับ) ค่าเริ่มต้น 'ko-KR' ปรับเป็น 'en-US' ได้
+ *
+ * หมายเหตุ: endpoint สำหรับ "บันทึกใบขอซื้อ" ด้านล่างเป็นโครงสร้างตาม
+ * รูปแบบมาตรฐานของ ECOUNT OAPI (Zone -> Login -> Call API ด้วย SESSION_ID)
+ * ต้องตรวจสอบชื่อ endpoint ที่แท้จริงจากเอกสาร API ของ ECOUNT
+ * (Setup > API 문서 ในระบบ ECOUNT ของบริษัทท่าน) แล้วแก้ที่ตัวแปร
+ * ECOUNT_SAVE_PR_PATH ด้านล่างให้ตรงก่อนใช้งานจริง
+ */
+const ECOUNT_SAVE_PR_PATH = '/OAPI/V2/Purchases/SavePurchasesRequest'; // TODO: ยืนยัน path จริงจากเอกสาร ECOUNT ของบริษัทท่าน
+
+function ecountConfig_() {
+  const p = PropertiesService.getScriptProperties();
+  return {
+    comCode: p.getProperty('ECOUNT_COM_CODE'),
+    userId: p.getProperty('ECOUNT_USER_ID'),
+    apiCertKey: p.getProperty('ECOUNT_API_CERT_KEY'),
+    lanType: p.getProperty('ECOUNT_LAN_TYPE') || 'ko-KR',
+  };
+}
+
+function ecountGetZone_(cfg) {
+  const res = UrlFetchApp.fetch('https://oapi.ecount.com/OAPI/V2/Zone', {
+    method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ COM_CODE: cfg.comCode }),
+    muteHttpExceptions: true,
+  });
+  const data = JSON.parse(res.getContentText());
+  const zone = data && data.Data && data.Data.ZONE;
+  if (!zone) throw new Error('ไม่สามารถขอ Zone จาก ECOUNT ได้: ' + res.getContentText());
+  return zone;
+}
+
+function ecountLogin_(cfg, zone) {
+  const url = 'https://oapi' + zone + '.ecount.com/OAPI/V2/OAPILogin';
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ COM_CODE: cfg.comCode, USER_ID: cfg.userId, API_CERT_KEY: cfg.apiCertKey, LAN_TYPE: cfg.lanType, ZONE: zone }),
+    muteHttpExceptions: true,
+  });
+  const data = JSON.parse(res.getContentText());
+  const sessionId = data && data.Data && data.Data.Datas && data.Data.Datas.SESSION_ID;
+  if (!sessionId) throw new Error('เข้าสู่ระบบ ECOUNT ไม่สำเร็จ: ' + res.getContentText());
+  return sessionId;
+}
+
+function ecountTest() {
+  const cfg = ecountConfig_();
+  if (!cfg.comCode || !cfg.userId || !cfg.apiCertKey) {
+    return { ok: false, message: 'ยังไม่ได้ตั้งค่า ECOUNT credentials ใน Script Properties (ECOUNT_COM_CODE / ECOUNT_USER_ID / ECOUNT_API_CERT_KEY)' };
+  }
+  try {
+    const zone = ecountGetZone_(cfg);
+    const sessionId = ecountLogin_(cfg, zone);
+    return { ok: true, message: 'เชื่อมต่อ ECOUNT สำเร็จ (Zone ' + zone + ')', zone: zone, sessionIdMasked: String(sessionId).slice(0, 6) + '…' };
+  } catch (err) {
+    return { ok: false, message: 'เชื่อมต่อ ECOUNT ไม่สำเร็จ: ' + err };
+  }
+}
+
+function ecountSavePurchaseRequests(prList) {
+  const cfg = ecountConfig_();
+  if (!cfg.comCode || !cfg.userId || !cfg.apiCertKey) {
+    return { ok: false, message: 'ยังไม่ได้ตั้งค่า ECOUNT credentials ใน Script Properties — ยังไม่สามารถส่งข้อมูลจริงได้' };
+  }
+  try {
+    const zone = ecountGetZone_(cfg);
+    const sessionId = ecountLogin_(cfg, zone);
+    const url = 'https://oapi' + zone + '.ecount.com' + ECOUNT_SAVE_PR_PATH + '?SESSION_ID=' + encodeURIComponent(sessionId);
+    const res = UrlFetchApp.fetch(url, {
+      method: 'post', contentType: 'application/json',
+      payload: JSON.stringify({ PurchaseRequestList: prList }),
+      muteHttpExceptions: true,
+    });
+    const data = JSON.parse(res.getContentText());
+    return { ok: true, message: 'ส่งข้อมูลไป ECOUNT แล้ว ' + prList.length + ' ใบ', ecountResponse: data };
+  } catch (err) {
+    return { ok: false, message: 'ส่งข้อมูลไป ECOUNT ไม่สำเร็จ: ' + err };
+  }
+}
+
+/*
+ * ส่งใบขอซื้อ (1 ใบ, ที่เพิ่งออกจากหน้า "รายการที่รอออกใบขอซื้อ") เข้า ECOUNT ทันทีตอนกด "+ ออก PR"
+ * โดยจัดข้อมูลตามคอลัมน์ของ "template ใบขอซื้อ.xlsx" ที่บริษัทกำหนด (ดู ECOUNT_PR_HEADERS ฝั่ง
+ * index.html) — ต้องตรวจสอบชื่อ endpoint และชื่อ field จริงจากเอกสาร API ของ ECOUNT ก่อนใช้งานจริง
+ * เช่นเดียวกับ ecountSavePurchaseRequests() ด้านบน (ตัวแปร ECOUNT_SAVE_PR_PATH)
+ * ถ้ายังไม่ได้ตั้งค่า credentials หรือยังไม่ยืนยัน endpoint ฟังก์ชันนี้จะคืนค่า ok:false แบบไม่ throw
+ * เพื่อให้ฝั่งเว็บยังคงแสดงไฟล์ CSV ตาม template ให้ผู้ใช้นำเข้า ECOUNT ได้เองเป็นทางสำรองเสมอ
+ */
+function ecountCreatePurchaseRequestRows(prId, headers, rows) {
+  const cfg = ecountConfig_();
+  if (!cfg.comCode || !cfg.userId || !cfg.apiCertKey) {
+    return { ok: false, message: 'ยังไม่ได้ตั้งค่า ECOUNT credentials ใน Script Properties — ใช้ไฟล์ CSV ตาม template นำเข้า ECOUNT ด้วยตนเองไปก่อนได้' };
+  }
+  try {
+    const zone = ecountGetZone_(cfg);
+    const sessionId = ecountLogin_(cfg, zone);
+    // แปลงแต่ละแถวเป็น object คีย์ตามชื่อคอลัมน์ของ template (ปรับ mapping ให้ตรงกับ field name จริงของ ECOUNT ก่อนใช้งานจริง)
+    const rowObjects = rows.map(function (r) {
+      const o = {};
+      headers.forEach(function (h, i) { o[h] = r[i]; });
+      return o;
+    });
+    const url = 'https://oapi' + zone + '.ecount.com' + ECOUNT_SAVE_PR_PATH + '?SESSION_ID=' + encodeURIComponent(sessionId);
+    const res = UrlFetchApp.fetch(url, {
+      method: 'post', contentType: 'application/json',
+      payload: JSON.stringify({ PurchaseRequestList: rowObjects }),
+      muteHttpExceptions: true,
+    });
+    const data = JSON.parse(res.getContentText());
+    return { ok: true, message: 'บันทึกใบขอซื้อ ' + prId + ' เข้า ECOUNT แล้ว (' + rows.length + ' รายการ)', ecountResponse: data };
+  } catch (err) {
+    return { ok: false, message: 'บันทึกใบขอซื้อ ' + prId + ' เข้า ECOUNT ไม่สำเร็จ: ' + err };
+  }
+}
+
+/**
+ * AgriForge MRP — ดึงสต็อกคงเหลือจาก RST GROUP Data Hub (ยอดจาก ECOUNT)
+ * ---------------------------------------------------------------
+ * อ่านอย่างเดียว ไม่เขียนอะไรกลับไปที่ Data Hub
+ *
+ * Data Hub เก็บสินค้าหนึ่งรหัสไว้ได้สองแถว เพราะมาจากรายงาน ECOUNT สองแบบ
+ *  - รายงานตามคลัง: มี "ชื่อสินค้า" กับ "ยอดรวม" (เว้นว่าง = 0) อัปเดตล่าสุด จึงใช้แถวนี้ก่อน
+ *  - รายงานสรุป: มี "จำนวนคงเหลือ" กับ "จำนวนสต็อกสินค้าขั้นต่ำ" บางแถวเก่าหลายเดือน
+ *    ใช้ยอดเฉพาะรหัสที่ไม่มีในรายงานตามคลัง และแจ้งว่าเป็นยอดเก่า
+ *
+ * ใบสั่งซื้อค้างรับคำนวณจาก DH_PO_STATUS ลบ DH_PURCHASE_STATUS และดูใบขอซื้อค้างจาก DH_PR_STATUS พักไว้ในชีต HubOrders
+ * ยอดที่อ่านได้จะพักไว้ในชีต HubStock ของระบบนี้ ถ้า Data Hub เปิดไม่ได้ ระบบใช้ยอดที่พักไว้พร้อมคำเตือน
+ */
+const DATA_HUB = {
+  sheetId: '1UlBTYtHKb9SOrb41J1svuUU5-r3FRr119druz9EIx-o',
+  sheet: 'DH_STOCK_STATUS',
+  company: 'ASIA',
+  refreshMinutes: 30,
+  snapshot: 'HubStock',
+  orders: { po: 'DH_PO_STATUS', receipts: 'DH_PURCHASE_STATUS', pr: 'DH_PR_STATUS', snapshot: 'HubOrders' },
+};
+const HUB_COLS = ['code', 'qty', 'source', 'changedAt', 'minStock', 'name', 'group'];
+const HUB_META = '__meta__'; // แถวแรกของชีตพัก: qty = เวลาที่ดึง, changedAt = ยอด ณ เวลา
+
+const ORDER_COLS = ['kind', 'ref', 'code', 'date', 'due', 'qty', 'left', 'supplier'];
+const ORDER_KEEP_DAYS = 120; // ใบที่รับครบแล้วยังต้องใช้เทียบกับใบขอซื้อในระบบนี้ระยะหนึ่ง
+
+/**
+ * ชีต WorkOrders ไม่ได้เก็บว่าวัตถุดิบตัวไหนเบิกแล้ว เปิดหน้าเว็บใหม่จึงกดเบิกซ้ำได้และยอดถูกหักสองครั้ง
+ * ที่นี่คืนค่าให้จาก StockLog (ref = เลขใบสั่งผลิต-ขั้นตอน) และจากสถานะเสร็จสิ้น
+ */
+function restoreIssued_(state) {
+  state.workOrders.forEach(function (w) {
+    const ids = {}, steps = {};
+    state.stockLog.forEach(function (l) {
+      if (l.type !== 'OUT' || String(l.ref).indexOf(w.id + '-') !== 0) return;
+      ids[l.materialId] = 1;
+      steps[String(l.ref).slice(w.id.length + 1)] = { issued: true, issuedAt: dayStr_(l.date), ecountSynced: false };
+    });
+    (w.issuedMaterialIds || []).forEach(function (id) { ids[id] = 1; });
+    Object.keys(w.stepIssue || {}).forEach(function (s) { steps[s] = w.stepIssue[s]; });
+    if (Object.keys(ids).length) { w.issuedMaterialIds = Object.keys(ids); w.stepIssue = steps; }
+    if (w.status === 'เสร็จสิ้น') w.deliveredToFG = true;
+  });
+  return state;
+}
+
+/** ตั้งเป็นทริกเกอร์รายชั่วโมงได้ เพื่อให้หน้าเว็บไม่ต้องรอดึงเอง */
+function planningHubRefresh() {
+  const r = hubEnsure_(true);
+  if (r.error) throw new Error(r.error);
+  return r;
+}
+
+/* ======================= อ่าน Data Hub และพักยอด ======================= */
+function hubEnsure_(force) {
+  const cache = CacheService.getScriptCache();
+  const snap = hubSnapshot_(), age = Date.now() - Date.parse(snap.fetchedAt || 0);
+  const named = Object.keys(snap.items).some(function (c) { return snap.items[c].name; }); // ยอดที่พักจากรุ่นก่อนไม่มีชื่อและกลุ่ม ต้องดึงใหม่
+  if (!force && ((named && age < DATA_HUB.refreshMinutes * 6e4) || cache.get('hubError'))) return { refreshed: false };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(force ? 25000 : 500)) return { refreshed: false, error: force ? 'มีคนอื่นกำลังบันทึกอยู่ กรุณาลองใหม่อีกครั้ง' : '' };
+  try {
+    const picked = hubPick_(hubFetch_());
+    hubStore_(picked);
+    ordersRefresh_(cache); // ใบสั่งซื้ออ่านไม่ได้ก็ยังใช้ยอดสต็อกที่เพิ่งดึงมาได้
+    cache.remove('hubError');
+    return { refreshed: true, asOf: picked.asOf, items: picked.rows.length };
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    cache.put('hubError', msg, 300); // พัก 5 นาทีก่อนลองใหม่ หน้าเว็บจะได้ไม่ช้าทุกครั้งที่เปิด
+    return { refreshed: false, error: msg };
+  } finally { lock.releaseLock(); }
+}
+
+function hubFetch_() {
+  return hubRead_(DATA_HUB.sheet, { code: 'รหัสสินค้า', name: 'ชื่อสินค้า', spec: 'ข้อมูลจำเพาะ', fullName: 'ชื่อสินค้า [ข้อมูลจำเพาะ]', group: 'ชื่อกลุ่มสินค้า I', total: 'ยอดรวม', balance: 'จำนวนคงเหลือ', min: 'จำนวนสต็อกสินค้าขั้นต่ำ', at: '_updated_at' });
+}
+
+/** อ่านเฉพาะคอลัมน์ที่ใช้ตามชื่อหัวตาราง และเฉพาะแถวของบริษัทนี้ */
+function hubRead_(name, want) {
+  const sh = SpreadsheetApp.openById(DATA_HUB.sheetId).getSheetByName(name);
+  if (!sh) throw new Error('ไม่พบชีต ' + name + ' ใน Data Hub');
+  const n = sh.getLastRow() - 1;
+  if (n < 1) throw new Error('ชีต ' + name + ' ใน Data Hub ยังไม่มีข้อมูล');
+  const heads = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  want.company = '_company';
+  const col = {};
+  Object.keys(want).forEach(function (k) {
+    const i = heads.indexOf(want[k]);
+    if (i < 0) throw new Error('ชีต ' + name + ' ใน Data Hub ไม่มีคอลัมน์ "' + want[k] + '" รูปแบบรายงานอาจเปลี่ยนไป');
+    col[k] = sh.getRange(2, i + 1, n, 1).getValues();
+  });
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    if (String(col.company[i][0]).trim().toUpperCase() !== DATA_HUB.company) continue;
+    const r = {};
+    Object.keys(want).forEach(function (k) { r[k] = col[k][i][0]; });
+    rows.push(r);
+  }
+  return rows;
+}
+
+/** เลือกยอดเดียวต่อรหัส (ฟังก์ชันล้วน) */
+function hubPick_(rows) {
+  const loc = {}, sum = {}, min = {}, label = {}, group = {};
+  const newer = function (o, code, at, v) { if (!hubBlank_(v) && (!o[code] || at >= o[code].at)) o[code] = { at: at, v: String(v).trim() }; };
+  let asOf = '', newest = '';
+  rows.forEach(function (r) {
+    const code = String(r.code === null || r.code === undefined ? '' : r.code).trim(), at = hubTime_(r.at);
+    if (!code) return;
+    const byLocation = !hubBlank_(r.name) || !hubBlank_(r.total);
+    const set = byLocation ? loc : sum, qty = hubNum_(byLocation ? r.total : r.balance);
+    if (at > newest) newest = at;
+    if (byLocation && at > asOf) asOf = at;
+    if (!set[code] || at >= set[code].changedAt) set[code] = { code: code, qty: qty, source: byLocation ? 'location' : 'summary', changedAt: at };
+    // กลุ่มสินค้ามีเฉพาะในรายงานสรุป จึงใช้ค่าล่าสุดที่เคยเห็นของรหัสนั้น แม้ยอดในแถวเดียวกันจะเก่าแล้ว
+    newer(group, code, at, r.group);
+    newer(label, code, at, hubBlank_(r.name) ? r.fullName : String(r.name).trim() + (hubBlank_(r.spec) ? '' : ' [' + String(r.spec).trim() + ']'));
+    if (!hubBlank_(r.min) && (!min[code] || at >= min[code].at)) min[code] = { at: at, v: hubNum_(r.min) };
+  });
+  const out = [];
+  Object.keys(loc).concat(Object.keys(sum).filter(function (c) { return !loc[c]; })).forEach(function (c) {
+    const r = loc[c] || sum[c];
+    r.minStock = min[c] ? min[c].v : 0;
+    r.name = label[c] ? label[c].v : '';
+    r.group = group[c] ? group[c].v : '';
+    out.push(r);
+  });
+  if (!out.length) throw new Error('ไม่พบสต็อกของบริษัท ' + DATA_HUB.company + ' ใน Data Hub');
+  return { asOf: asOf || newest, rows: out };
+}
+function hubBlank_(v) { return v === null || v === undefined || String(v).trim() === ''; }
+function hubNum_(v) {
+  if (typeof v === 'number') return v;
+  if (hubBlank_(v)) return 0;
+  const n = Number(String(v).replace(/[,\s]/g, ''));
+  if (isNaN(n)) throw new Error('ยอดใน Data Hub ไม่ใช่ตัวเลข: ' + v);
+  return n;
+}
+/** 'yyyy-MM-dd HH:mm' ตามเวลาไทย */
+function hubTime_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') return isNaN(v.getTime()) ? '' : new Date(v.getTime() + 7 * 36e5).toISOString().slice(0, 16).replace('T', ' ');
+  const d = dayStr_(v), t = String(v || '').match(/(\d{1,2}):(\d{2})/);
+  return d ? d + ' ' + (t ? ('0' + t[1]).slice(-2) + ':' + t[2] : '00:00') : '';
+}
+
+function hubStore_(picked) {
+  const sh = sheet_(DATA_HUB.snapshot, HUB_COLS), old = Math.max(0, sh.getLastRow() - 1);
+  const rows = [[HUB_META, new Date().toISOString(), DATA_HUB.company, picked.asOf, '', '', '']].concat(picked.rows.map(function (r) {
+    return HUB_COLS.map(function (c) { return String(r[c]); });
+  }));
+  while (rows.length < old) rows.push(HUB_COLS.map(function () { return ''; }));
+  // เขียนครั้งเดียวทับของเก่า คนที่เปิดอ่านพร้อมกันจึงไม่เจอชีตว่าง และเก็บเป็นข้อความกันรหัสถูกแปลงเป็นวันที่
+  sh.getRange(2, 1, rows.length, HUB_COLS.length).setNumberFormat('@').setValues(rows);
+  SpreadsheetApp.flush();
+}
+
+function hubSnapshot_() {
+  const snap = { fetchedAt: '', asOf: '', items: {}, error: CacheService.getScriptCache().get('hubError') || '' };
+  readRows_(DATA_HUB.snapshot, HUB_COLS).forEach(function (r) {
+    if (r.code === HUB_META) { snap.fetchedAt = String(r.qty); snap.asOf = String(r.changedAt); return; }
+    snap.items[String(r.code)] = { qty: Number(r.qty) || 0, source: r.source, changedAt: String(r.changedAt), min: Number(r.minStock) || 0, name: String(r.name || ''), group: String(r.group || '') };
+  });
+  snap.orders = ordersSnapshot_();
+  return snap;
+}
+
+/** สต็อกทุกรหัสในรายงาน รวมรหัสที่ไม่ได้อยู่ในทะเบียนของระบบนี้ ส่งแยกจาก getState เพราะมีเกือบสองพันแถว */
+function hubStockList_() {
+  hubEnsure_(false);
+  const snap = hubSnapshot_(), day = snap.asOf.slice(0, 10);
+  return {
+    company: DATA_HUB.company, asOf: snap.asOf, error: snap.error,
+    items: Object.keys(snap.items).filter(function (c) { return c.charAt(0) !== '@'; }).sort().map(function (c) { // @MSG... คือแถวยอดยกมาของ ECOUNT ไม่ใช่สินค้า
+      const h = snap.items[c];
+      return { id: c, name: h.name, group: h.group, qty: h.qty, min: h.min, oldAt: h.source === 'summary' && h.changedAt.slice(0, 10) < day ? h.changedAt : '' };
+    }),
+  };
+}
+
+/* ======================= ใบสั่งซื้อและใบขอซื้อที่ค้างอยู่ใน ECOUNT ======================= */
+function ordersRefresh_(cache) {
+  try {
+    const O = DATA_HUB.orders;
+    const got = hubOrders_(
+      hubRead_(O.po, { ref: 'เลขที่ใบสั่งซื้อ', pr: 'ใบขอซื้อเลขที่', date: 'วันที่', code: 'รหัสสินค้า', qty: 'จำนวน', supplier: 'ลูกค้า/ผู้ขาย', due: 'วันที่ส่งมอบ', at: '_updated_at' }),
+      hubRead_(O.receipts, { ref: 'เลขที่ใบสั่งซื้อ', code: 'รหัสสินค้า', qty: 'จำนวน', at: '_updated_at' }),
+      hubRead_(O.pr, { ref: 'เลขที่ใบขอซื้อ', date: 'วันที่', code: 'รหัสสินค้า', qty: 'จำนวนขอซื้อ', qty2: 'จำนวน', due: 'วันที่ต้องการ', status: 'สถานะความคืบหน้า', at: '_updated_at' }), planToday_());
+    const rows = [[HUB_META, got.poAsOf, got.receiptAsOf, '', '', '', '', '']].concat(got.rows.map(function (r) { return ORDER_COLS.map(function (c) { return String(r[c]); }); }));
+    const sh = sheet_(O.snapshot, ORDER_COLS), old = Math.max(0, sh.getLastRow() - 1);
+    while (rows.length < old) rows.push(ORDER_COLS.map(function () { return ''; }));
+    sh.getRange(2, 1, rows.length, ORDER_COLS.length).setNumberFormat('@').setValues(rows);
+    cache.remove('hubOrdersError');
+  } catch (err) { cache.put('hubOrdersError', String((err && err.message) || err), 21600); }
+}
+
+/**
+ * ค้างรับ = จำนวนในใบสั่งซื้อ - จำนวนที่รับแล้วของใบและรหัสเดียวกัน (ฟังก์ชันล้วน)
+ * ช่องสถานะของใบสั่งซื้อ ASIA ส่วนใหญ่ว่าง จึงใช้การรับจริงแทน ส่วนใบขอซื้อเอาเฉพาะที่ยังไม่เสร็จและยังไม่มีใบสั่งซื้อ
+ */
+function hubOrders_(po, receipts, pr, today) {
+  const key = function (r) { return String(r.ref).trim() + '|' + String(r.code).trim(); };
+  const newest = function (rows) { return rows.reduce(function (t, r) { const a = hubTime_(r.at); return a > t ? a : t; }, ''); };
+  const got = {}, lines = {}, hasPo = {}, since = addDays_(today, -ORDER_KEEP_DAYS);
+  receipts.forEach(function (r) { got[key(r)] = (got[key(r)] || 0) + hubNum_(r.qty); });
+  po.forEach(function (r) {
+    if (hubBlank_(r.ref) || hubBlank_(r.code)) return;
+    hasPo[String(r.pr).trim()] = 1;
+    const k = key(r), due = thaiDay_(r.due);
+    if (!lines[k]) lines[k] = { kind: 'PO', ref: String(r.ref).trim(), code: String(r.code).trim(), date: thaiDay_(r.date), due: due, qty: 0, left: 0, supplier: r.supplier || '' };
+    lines[k].qty += hubNum_(r.qty);
+    if (due > lines[k].due) lines[k].due = due;
+  });
+  const rows = Object.keys(lines).map(function (k) {
+    const l = lines[k];
+    l.qty = round_(l.qty);
+    l.left = round_(Math.max(0, l.qty - (got[k] || 0)));
+    // เหลือไม่เกิน 10% และเลยกำหนดแล้ว ถือว่าผู้ขายส่งครบเท่าที่ส่งได้
+    if (l.left <= l.qty * 0.1 && l.due < today) l.left = 0;
+    return l;
+  }).filter(function (l) { return l.left > 0 || l.date >= since; });
+  pr.forEach(function (r) {
+    const ref = String(r.ref).trim(), date = thaiDay_(r.date), qty = hubNum_(hubBlank_(r.qty) ? r.qty2 : r.qty);
+    if (!ref || hubBlank_(r.code) || hasPo[ref] || /เสร็จ|ยกเลิก|ปฏิเสธ/.test(r.status) || date < since || !(qty > 0)) return;
+    rows.push({ kind: 'PR', ref: ref, code: String(r.code).trim(), date: date, due: thaiDay_(r.due), qty: qty, left: qty, supplier: '' });
+  });
+  return { poAsOf: newest(po), receiptAsOf: newest(receipts), rows: rows };
+}
+
+/** '19 ธ.ค. 2569' และรูปแบบอื่นที่ dayStr_ อ่านได้ */
+function thaiDay_(v) {
+  const m = String(v === null || v === undefined ? '' : v).trim().match(/^(\d{1,2})\s+([ก-๙.]+)\s+(\d{4})/);
+  if (!m) return dayStr_(v);
+  const mo = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'].indexOf(m[2]) + 1;
+  return mo ? dayStr_(m[1] + '/' + mo + '/' + m[3]) : '';
+}
+
+function ordersSnapshot_() {
+  const o = { asOf: '', receiptAsOf: '', rows: [], error: CacheService.getScriptCache().get('hubOrdersError') || '' };
+  readRows_(DATA_HUB.orders.snapshot, ORDER_COLS).forEach(function (r) {
+    if (r.kind === HUB_META) { o.asOf = String(r.ref); o.receiptAsOf = String(r.code); return; }
+    o.rows.push({ kind: r.kind, ref: String(r.ref), code: String(r.code), date: String(r.date), due: String(r.due), qty: Number(r.qty) || 0, left: Number(r.left) || 0, supplier: r.supplier });
+  });
+  return o;
+}
+
+/**
+ * แยกของที่กำลังเข้าเป็นสองกลุ่ม (ฟังก์ชันล้วน)
+ *  - sure: ใบสั่งซื้อที่ยังไม่ถึงกำหนดส่ง นำไปหักจากยอดที่ต้องสั่ง
+ *  - ask: ใบที่เลยกำหนดหรือไม่มีกำหนด และใบขอซื้อที่ยังไม่มีใบสั่งซื้อ ของอาจรับเข้าไปแล้วหรืออาจไม่มา จึงไม่หักให้ แต่เตือนก่อนสั่งซ้ำ
+ * covered: ใบขอซื้อในระบบนี้ที่กลายเป็นใบสั่งซื้อใน ECOUNT แล้ว (รหัสเดียวกัน สั่งในวันเดียวกันหรือหลังจากนั้น) จะได้ไม่นับซ้ำ
+ */
+function ordersView_(state, o, stockAsOf, today) {
+  const v = { asOf: o.asOf, receiptAsOf: o.receiptAsOf, error: o.error, sure: {}, ask: {}, covered: {}, staleDays: 0 };
+  if (!o.asOf) return v;
+  const oldest = (o.receiptAsOf && o.receiptAsOf < o.asOf ? o.receiptAsOf : o.asOf).slice(0, 10);
+  if (stockAsOf) v.staleDays = Math.max(0, Math.round((Date.parse(stockAsOf.slice(0, 10)) - Date.parse(oldest)) / 864e5));
+  const known = {}, pos = {};
+  state.materials.forEach(function (m) { known[String(m.id).trim()] = m.id; });
+  o.rows.forEach(function (r) {
+    const id = known[r.code];
+    if (id === undefined) return;
+    if (r.kind === 'PO') (pos[id] = pos[id] || []).push({ date: r.date, free: r.qty });
+    if (!(r.left > 0)) return;
+    const g = r.kind === 'PO' && r.due >= today ? v.sure : v.ask;
+    (g[id] = g[id] || []).push({ kind: r.kind, ref: r.ref, date: r.date, due: r.due, qty: r.qty, left: r.left, supplier: r.supplier });
+  });
+  (state.purchaseRequests || []).filter(function (r) { return prState_(r.status) === 'ordered'; })
+    .sort(function (a, b) { return String(a.requestedDate) < String(b.requestedDate) ? -1 : 1; }).forEach(function (r) {
+      (r.items || []).forEach(function (it) {
+        let need = Number(it.qty) || 0;
+        const from = dayStr_(r.requestedDate);
+        (pos[it.materialId] || []).forEach(function (p) {
+          if (p.date < from || need <= 0) return;
+          const t = Math.min(need, p.free);
+          p.free -= t; need -= t;
+        });
+        const used = round_((Number(it.qty) || 0) - need);
+        if (used > 0) v.covered[r.id + '|' + it.materialId] = used;
+      });
+    });
+  return v;
+}
+
+/* ======================= ใส่ยอดจาก Data Hub ลงในข้อมูลของระบบ (ฟังก์ชันล้วน) ======================= */
+/**
+ * สต็อก = ยอดใน Data Hub - ของที่เบิกในระบบนี้ตั้งแต่วันของยอดนั้น (ECOUNT อาจยังไม่ได้บันทึกการเบิก)
+ * รหัสที่ไม่มีใน Data Hub ใช้ยอดที่บันทึกในระบบนี้ต่อไป
+ */
+function hubOverlay_(state, snap, today) {
+  const info = { company: DATA_HUB.company, asOf: snap.asOf, fetchedAt: snap.fetchedAt, error: snap.error, items: {}, missing: [], missingProducts: [] };
+  state.hubInfo = info;
+  info.orders = ordersView_(state, snap.orders || { rows: [] }, snap.asOf, today || planToday_());
+  if (!snap.fetchedAt) return state;
+  const put = function (x, missing) {
+    const h = snap.items[String(x.id).trim()];
+    if (!h) { missing.push(x.id); return; }
+    if (!info.items[x.id]) {
+      const stale = h.source === 'summary' && h.changedAt.slice(0, 10) < snap.asOf.slice(0, 10);
+      const from = (stale ? h.changedAt : snap.asOf).slice(0, 10);
+      const used = (state.stockLog || []).reduce(function (t, l) {
+        return t + (l.materialId === x.id && l.type !== COUNT_LOG_TYPE && dayStr_(l.date) >= from ? Math.max(0, outQty_(l)) : 0);
+      }, 0);
+      info.items[x.id] = { qty: h.qty, used: round_(used), stale: stale, at: stale ? h.changedAt : snap.asOf };
+    }
+    x.stock = round_(h.qty - info.items[x.id].used);
+  };
+  state.materials.forEach(function (m) {
+    put(m, info.missing);
+    const h = snap.items[String(m.id).trim()];
+    if (h && h.min > 0 && !(m.min > 0)) { m.min = h.min; m.hubMin = h.min; } // ใช้ขั้นต่ำของ ECOUNT เมื่อระบบนี้ยังไม่ได้ตั้ง
+  });
+  state.products.forEach(function (p) { put(p, info.missingProducts); });
+  return state;
+}
+
+/** ก่อนบันทึก: ขั้นต่ำที่ยืมมาจาก ECOUNT ไม่ถูกเขียนเป็นค่าของระบบนี้ เมื่อ ECOUNT เปลี่ยน ระบบจึงเปลี่ยนตาม */
+function hubStrip_(state) {
+  (state.materials || []).forEach(function (m) { if (m.hubMin > 0 && Number(m.min) === Number(m.hubMin)) m.min = 0; });
+}
+
+/**
+ * AgriForge MRP — บันทึกข้อมูลให้ครบ และกันหลายเครื่องบันทึกทับกัน
+ * ---------------------------------------------------------------
+ * 1. ชีตเดิมมีคอลัมน์ไม่ครบตามที่หน้าเว็บใช้ แผนผลิตที่บันทึกไว้ วันที่ต้องการของใบขอซื้อ ผู้รับผิดชอบ
+ *    และสิทธิ์ผู้ใช้จึงหายเมื่อรีเฟรชหรือเปิดจากอีกเครื่อง ไฟล์นี้เก็บส่วนที่ขาดไว้ในชีต ExtraState
+ * 2. หน้าเว็บส่งข้อมูลทั้งชุดทุกครั้งที่บันทึก เครื่องที่เปิดค้างไว้จึงทับงานของอีกเครื่องได้
+ *    ทุกครั้งที่อ่าน ระบบแนบรหัสของข้อมูลชุดนั้น (rev) ถ้าตอนบันทึกรหัสไม่ตรง จะส่งข้อมูลล่าสุดกลับไปให้หน้าเว็บรวมก่อน
+ */
+const EXTRA_SHEET = 'ExtraState';
+const EXTRA_COLS = ['kind', 'id', 'part', 'json'];
+const EXTRA_CHUNK = 45000; // หนึ่งช่องของ Google Sheets เก็บได้ไม่เกิน 50,000 ตัวอักษร
+const EXTRA_SKIP = { hubInfo: 1, hubMin: 1 }; // คำนวณใหม่ทุกครั้งที่อ่าน
+
+function planningGetState_() {
+  hubEnsure_(false);
+  return planLocked_(function () {
+    const state = syncRead_(), rev = syncRev_(state);
+    return { ok: true, rev: rev, state: hubOverlay_(restoreIssued_(state), hubSnapshot_()) };
+  });
+}
+
+/** ข้อมูลในชีตทั้งหมด: ชีตเดิม + ExtraState และแปลงช่องวันที่กลับเป็น yyyy-MM-dd */
+function syncRead_() {
+  const state = extraApply_(getState(), extraRead_());
+  ['workOrders', 'dailyLogs', 'purchaseRequests', 'stockLog', 'sales', 'purchasePriceHistory'].forEach(function (k) {
+    state[k].forEach(function (r) {
+      ['created', 'due', 'date', 'requestedDate', 'approvedDate'].forEach(function (f) {
+        // Google Sheets เปลี่ยนข้อความ 2026-12-26 เป็นวันที่เอง หน้าเว็บจึงแสดงเป็น Invalid Date ถ้าไม่แปลงกลับ
+        if (r[f] && typeof r[f] !== 'number' && !/^\d{4}-\d{2}-\d{2}$/.test(r[f])) r[f] = dayStr_(r[f]) || r[f];
+      });
+    });
+  });
+  return state;
+}
+
+function syncRev_(state) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(state), Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+
+/* ======================= ชีต ExtraState ======================= */
+/** สิ่งที่หน้าเว็บส่งมาแต่ชีตเดิมไม่ได้เก็บ (ฟังก์ชันล้วน) */
+function extraDiff_(state, base) {
+  const out = [];
+  Object.keys(state).forEach(function (k) {
+    if (EXTRA_SKIP[k]) return;
+    if (!(k in base)) {
+      if (k === 'productionPlans') { (state[k] || []).forEach(function (p) { out.push({ kind: 'productionPlans', id: p.id, value: p }); }); out.push({ kind: 'state', id: k, value: [] }); }
+      else out.push({ kind: 'state', id: k, value: state[k] });
+      return;
+    }
+    if (!Array.isArray(base[k]) || !base[k].length || !base[k][0] || base[k][0].id === undefined) return;
+    const have = {};
+    base[k].forEach(function (r) { have[r.id] = r; });
+    (state[k] || []).forEach(function (r) {
+      const b = have[r.id], more = {};
+      if (!b) return;
+      Object.keys(r).forEach(function (f) {
+        const v = r[f];
+        if (EXTRA_SKIP[f] || f in b || v === null || v === undefined || v === '' || v === false || (typeof v === 'object' && !Object.keys(v).length)) return;
+        more[f] = v;
+      });
+      if (Object.keys(more).length) out.push({ kind: k, id: r.id, value: more });
+    });
+  });
+  return out;
+}
+
+function extraApply_(state, extra) {
+  const by = {};
+  extra.forEach(function (x) { if (x.kind === 'state') state[x.id] = x.value; });
+  extra.forEach(function (x) {
+    if (x.kind === 'state') return;
+    if (x.kind === 'productionPlans') { state.productionPlans.push(x.value); return; }
+    if (!by[x.kind]) { by[x.kind] = {}; (state[x.kind] || []).forEach(function (r) { by[x.kind][r.id] = r; }); }
+    const r = by[x.kind][x.id];
+    if (r) Object.keys(x.value).forEach(function (f) { if (!(f in r)) r[f] = x.value[f]; });
+  });
+  return state;
+}
+
+function extraStore_(state, base) {
+  const rows = [];
+  extraDiff_(state, base).forEach(function (x) {
+    const json = JSON.stringify(x.value);
+    for (let i = 0; i * EXTRA_CHUNK < json.length; i++) rows.push([x.kind, String(x.id), String(i), json.slice(i * EXTRA_CHUNK, (i + 1) * EXTRA_CHUNK)]);
+  });
+  const sh = sheet_(EXTRA_SHEET, EXTRA_COLS), old = Math.max(0, sh.getLastRow() - 1);
+  while (rows.length < old) rows.push(['', '', '', '']);
+  if (rows.length) sh.getRange(2, 1, rows.length, EXTRA_COLS.length).setNumberFormat('@').setValues(rows);
+}
+
+function extraRead_() {
+  const out = [];
+  readRows_(EXTRA_SHEET, EXTRA_COLS).forEach(function (r) {
+    if (Number(r.part) > 0 && out.length) out[out.length - 1].json += r.json;
+    else out.push({ kind: r.kind, id: String(r.id), json: String(r.json) });
+  });
+  return out.map(function (x) {
+    try { return { kind: x.kind, id: x.id, value: JSON.parse(x.json) }; }
+    catch (e) { throw new Error('ชีต ExtraState แถว ' + x.kind + ' ' + x.id + ' ถูกแก้จนอ่านไม่ได้ กู้คืนได้จากประวัติเวอร์ชันของ Google Sheet'); }
+  });
+}
+
+/**
+ * AgriForge MRP — โมดูลวางแผนวัตถุดิบ ต้นทุนการผลิต และควบคุมสต็อก
+ * ---------------------------------------------------------------
+ * วางเป็นไฟล์ใหม่ในโปรเจกต์ Apps Script เดียวกับ Code.gs (ใช้ getState / saveState / readRows_ /
+ * sheet_ / jsonOut / SHEETS / COLS จาก Code.gs และยอดสต็อกจาก DataHub.gs) วิธีติดตั้งอยู่ใน README.md
+ *
+ * หลักการ
+ *  - ข้อมูลใหม่ทั้งหมดอยู่ในชีตของตัวเอง หน้าเว็บเดิมจึงไม่ลบทับตอน saveState
+ *  - จำนวนใน BOM และชั่วโมงแรงงานถือเป็น "ต่อล็อต" (products.lotSize) เปลี่ยนเป็นต่อชุดได้ด้วย
+ *    PlanningSettings: bomBasis = unit
+ *  - planCompute_ เป็นฟังก์ชันล้วน ไม่แตะ Sheet จึงทดสอบแยกได้
+ */
+
+/* ======================= CONFIG ======================= */
+const PLAN_SHEETS = {
+  params: 'PlanningParams',     // ค่าวางแผนรายวัตถุดิบ
+  plan: 'ProductionPlan',       // แผนผลิตที่ยังไม่ออกใบสั่งผลิต
+  counts: 'StockCounts',        // ประวัติการนับวัตถุดิบ
+  fgCounts: 'FGCounts',         // ประวัติการนับสินค้าสำเร็จรูป
+  settings: 'PlanningSettings',
+};
+const PLAN_COLS = {
+  params: ['materialId', 'leadTimeDays', 'policy', 'note', 'minStock'], // policy: buy / make / เว้นว่าง = ให้ระบบเลือก
+  plan: ['id', 'productId', 'qty', 'due', 'note', 'createdAt'],
+  counts: ['id', 'countedAt', 'materialId', 'before', 'counted', 'delta', 'by', 'note'],
+  fgCounts: ['id', 'countedAt', 'productId', 'before', 'counted', 'delta', 'by', 'note'],
+  settings: ['key', 'value'],
+};
+const PLAN_DEFAULTS = {
+  defaultLeadTimeDays: 7,  // ระยะเวลาสั่งซื้อ เมื่อไม่ได้ระบุรายตัว
+  productionLeadDays: 7,   // วัตถุดิบต้องพร้อมก่อนวันกำหนดเสร็จกี่วัน
+};
+// ค่าที่เป็นตัวเลือก ค่าแรกคือค่าเริ่มต้น
+const PLAN_CHOICES = {
+  bomBasis: ['lot', 'unit'],       // จำนวนใน BOM และชั่วโมงแรงงานเป็นต่อล็อต หรือต่อชุด
+  priceBasis: ['max', 'latest'],    // ต้นทุนใช้ราคาซื้อสูงสุดในประวัติ (แบบเดียวกับหน้าเว็บเดิม) หรือราคาล่าสุด
+  overheadBase: ['all', 'labor'],  // โสหุ้ยคิดจากวัตถุดิบ+แรงงาน หรือจากแรงงานอย่างเดียว
+};
+const SALES_WINDOW_DAYS = 90;      // ใช้ยอดขายย้อนหลังกี่วันหาค่าเฉลี่ย
+const PLAN_TZ = 'Asia/Bangkok';
+const COUNT_LOG_TYPE = 'ปรับยอดนับ';
+const CHECK_PREFIX = 'CHK-'; // การนับที่ใช้เทียบกับ ECOUNT เท่านั้น ไม่เปลี่ยนยอดในระบบ
+const COUNT_PROTECT_DAYS = 3; // กันหน้าเว็บที่เปิดค้างไว้บันทึกยอดเก่าทับยอดที่เพิ่งนับ
+
+/* ======================= ENTRY POINTS (เรียกจาก Code.gs) ======================= */
+function planningGet_(e) {
+  if (e.parameter.action === 'planningData') return jsonOut(planningApi('load', {}));
+  return HtmlService.createHtmlOutputFromFile('Planning')
+    .setTitle('เช็กสต็อกและวางแผนวัตถุดิบ')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function planningPost_(body) {
+  return planningApi(String(body.action).replace(/^planning/, '').replace(/^./, function (c) { return c.toLowerCase(); }), body);
+}
+
+/** ใช้แทน saveState(body.state) ใน doPost */
+function planningSafeSave_(state, baseRev) {
+  if (!state) throw new Error('ไม่มีข้อมูล state ส่งมา');
+  return planLocked_(function () {
+    // เทียบกับข้อมูลในชีตจริง จึงรู้ทั้งกรณีที่เครื่องอื่นบันทึกและกรณีที่มีคนแก้ในชีตโดยตรง
+    const now = syncRead_(), rev = syncRev_(now);
+    if (now.materials.length && rev !== baseRev) {
+      return { ok: false, conflict: true, message: 'มีข้อมูลใหม่กว่าใน Google Sheet กรุณารีเฟรชหน้าเว็บแล้วลองอีกครั้ง', state: hubOverlay_(restoreIssued_(now), hubSnapshot_()), rev: rev };
+    }
+    hubStrip_(state);
+    reapplyRecentCounts_(state, readRows_(PLAN_SHEETS.counts, PLAN_COLS.counts), Date.now());
+    saveState(state);
+    extraStore_(state, getState());
+    SpreadsheetApp.flush();
+    return { ok: true, message: 'บันทึกข้อมูลลง Google Sheet แล้ว', savedAt: new Date().toISOString(), rev: syncRev_(syncRead_()) };
+  });
+}
+
+/** จุดเดียวที่หน้า Planning.html เรียก */
+function planningApi(action, payload) {
+  payload = payload || {};
+  try {
+    if (action === 'load') return { ok: true, data: planningLoad_(payload.extra || []) };
+    if (action === 'stock') return { ok: true, data: hubStockList_() };
+    if (action === 'hubRefresh') return { ok: true, result: planningHubRefresh() };
+    if (/^save(Fg)?Counts$/.test(action)) hubEnsure_(false);
+    if (action === 'saveCounts') return { ok: true, result: saveCounts_(payload.items || [], payload.by, payload.note) };
+    if (action === 'saveFgCounts') return { ok: true, result: saveFgCounts_(payload.items || [], payload.by, payload.note) };
+    if (action === 'addPlan') return { ok: true, result: addPlan_(payload.lines || []) };
+    if (action === 'deletePlan') return { ok: true, result: deletePlan_(payload.id) };
+    if (action === 'saveParam') return { ok: true, result: saveParam_(payload) };
+    return { ok: false, message: 'ไม่รู้จักคำสั่ง: ' + action };
+  } catch (err) {
+    return { ok: false, message: String((err && err.message) || err) };
+  }
+}
+
+/* ======================= SHEET I/O ======================= */
+function planLocked_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) throw new Error('มีคนอื่นกำลังบันทึกอยู่ กรุณาลองใหม่อีกครั้ง');
+  try {
+    const out = fn();
+    SpreadsheetApp.flush();
+    return out;
+  } finally { lock.releaseLock(); }
+}
+
+function planToday_() { return Utilities.formatDate(new Date(), PLAN_TZ, 'yyyy-MM-dd'); }
+
+function planningLoad_(extra) {
+  // ล็อกตอนอ่านด้วย เพราะ saveState ล้างชีตก่อนเขียนใหม่ ถ้าอ่านจังหวะนั้นจะได้ข้อมูลไม่ครบ
+  hubEnsure_(false);
+  const raw = planLocked_(function () {
+    return {
+      state: hubOverlay_(syncRead_(), hubSnapshot_()),
+      params: readRows_(PLAN_SHEETS.params, PLAN_COLS.params),
+      plan: readRows_(PLAN_SHEETS.plan, PLAN_COLS.plan),
+      counts: readRows_(PLAN_SHEETS.counts, PLAN_COLS.counts),
+      fgCounts: readRows_(PLAN_SHEETS.fgCounts, PLAN_COLS.fgCounts),
+      settings: readRows_(PLAN_SHEETS.settings, PLAN_COLS.settings),
+    };
+  });
+  return planCompute_(raw, extra, planToday_());
+}
+
+function appendRows_(name, cols, rows) {
+  if (!rows.length) return;
+  const sh = sheet_(name, cols);
+  const values = rows.map(function (r) { return cols.map(function (c) { return r[c] === undefined || r[c] === null ? '' : r[c]; }); });
+  sh.getRange(sh.getLastRow() + 1, 1, values.length, cols.length).setValues(values);
+}
+
+function saveCounts_(items, by, note) {
+  by = String(by || '').trim();
+  if (!by) throw new Error('กรุณาระบุชื่อผู้นับ');
+  if (!items.length) throw new Error('ยังไม่มีรายการที่นับ');
+  return planLocked_(function () {
+    const st = hubOverlay_(getState(), hubSnapshot_()), mats = st.materials, hub = st.hubInfo.items;
+    const sh = sheet_(SHEETS.materials, COLS.materials);
+    const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues().map(function (r) { return String(r[0]); });
+    const stockCol = COLS.materials.indexOf('stock') + 1;
+    const now = new Date();
+    const id = 'CNT-' + Utilities.formatDate(now, PLAN_TZ, 'yyMMdd-HHmmss');
+    const saved = [], conflicts = [], counts = [], logs = [], diffs = [], seen = {};
+    items.forEach(function (it) {
+      const mid = String(it.materialId);
+      const counted = (it.counted === '' || it.counted === null || it.counted === undefined) ? NaN : Number(it.counted);
+      const m = mats.filter(function (x) { return String(x.id) === mid; })[0];
+      if (!m) throw new Error('ไม่พบวัตถุดิบ ' + mid);
+      if (!isFinite(counted) || counted < 0) throw new Error('จำนวนที่นับของ ' + mid + ' ไม่ถูกต้อง');
+      if (seen[mid]) throw new Error('มีรายการ ' + mid + ' ซ้ำ');
+      seen[mid] = true;
+      const before = Number(m.stock) || 0;
+      if (Math.abs(before - Number(it.expected)) > 1e-6) { conflicts.push({ materialId: mid, name: m.name, now: before }); return; }
+      const delta = round_(counted - before);
+      const fromHub = !!hub[mid];
+      if (fromHub && delta !== 0) diffs.push({ materialId: mid, name: m.name, before: before, counted: counted });
+      counts.push({ id: fromHub ? id.replace('CNT-', CHECK_PREFIX) : id, countedAt: now.toISOString(), materialId: mid, before: before, counted: counted, delta: delta, by: by, note: note || '' });
+      if (delta !== 0 && !fromHub) {
+        logs.push({ date: planToday_(), materialId: mid, type: COUNT_LOG_TYPE, qty: delta, ref: id });
+        saved.push({ row: ids.indexOf(mid) + 1, value: counted });
+      }
+    });
+    appendRows_(PLAN_SHEETS.counts, PLAN_COLS.counts, counts);
+    appendRows_(SHEETS.stockLog, COLS.stockLog, logs);
+    saved.forEach(function (s) { sh.getRange(s.row, stockCol).setValue(s.value); });
+    return { id: id, counted: counts.length, changed: saved.length, conflicts: conflicts, diffs: diffs };
+  });
+}
+
+/**
+ * หน้าเว็บเดิมส่งข้อมูลทั้งก้อนมาทับชีต ถ้าหน้านั้นเปิดค้างไว้ก่อนมีการนับสต็อก ยอดที่นับจะหาย
+ * ตรวจจาก stockLog ที่ส่งมา: ถ้าไม่มีแถวอ้างอิงของการนับ แปลว่าหน้านั้นยังไม่เห็นยอดใหม่ จึงบวกผลต่างคืนให้
+ */
+function reapplyRecentCounts_(state, counts, nowMs) {
+  const seen = {}, mats = {};
+  (state.stockLog || []).forEach(function (l) { seen[l.ref + '|' + l.materialId] = true; });
+  (state.materials || []).forEach(function (m) { mats[m.id] = m; });
+  let n = 0;
+  counts.forEach(function (c) {
+    const age = nowMs - new Date(c.countedAt).getTime();
+    const delta = Number(c.delta) || 0, m = mats[c.materialId];
+    if (!m || !delta || String(c.id).indexOf(CHECK_PREFIX) === 0 || !(age < COUNT_PROTECT_DAYS * 864e5) || seen[c.id + '|' + c.materialId]) return;
+    m.stock = round_((Number(m.stock) || 0) + delta);
+    if (!state.stockLog) state.stockLog = [];
+    state.stockLog.push({ date: dayStr_(c.countedAt), materialId: c.materialId, type: COUNT_LOG_TYPE, qty: delta, ref: c.id });
+    n++;
+  });
+  return n;
+}
+
+/**
+ * นับสินค้าสำเร็จรูป: เก็บเฉพาะผลต่างไว้ในชีต FGCounts ไม่เขียนทับ Products.stock ที่ระบบเดิมเป็นเจ้าของ
+ * ยอดคงเหลือ = Products.stock + ผลรวมของผลต่าง จึงไม่มีทางถูกหน้าเว็บเดิมบันทึกทับ
+ */
+function saveFgCounts_(items, by, note) {
+  by = String(by || '').trim();
+  if (!by) throw new Error('กรุณาระบุชื่อผู้นับ');
+  if (!items.length) throw new Error('ยังไม่มีรายการที่นับ');
+  return planLocked_(function () {
+    const adj = fgAdjust_(readRows_(PLAN_SHEETS.fgCounts, PLAN_COLS.fgCounts)), stock = {}, names = {}, seen = {}, diffs = [];
+    const st = hubOverlay_(getState(), hubSnapshot_()), hub = st.hubInfo.items;
+    st.products.forEach(function (p) { stock[p.id] = Number(p.stock) || 0; names[p.id] = p.name; });
+    const now = new Date(), id = 'FGC-' + Utilities.formatDate(now, PLAN_TZ, 'yyMMdd-HHmmss'), rows = [], conflicts = [];
+    items.forEach(function (it) {
+      const pid = String(it.productId);
+      const counted = (it.counted === '' || it.counted === null || it.counted === undefined) ? NaN : Number(it.counted);
+      if (!(pid in stock)) throw new Error('ไม่พบสินค้า ' + pid);
+      if (!isFinite(counted) || counted < 0) throw new Error('จำนวนที่นับของ ' + pid + ' ไม่ถูกต้อง');
+      if (seen[pid]) throw new Error('มีรายการ ' + pid + ' ซ้ำ');
+      seen[pid] = true;
+      const before = round_(stock[pid] + (hub[pid] ? 0 : adj[pid] || 0));
+      if (Math.abs(before - Number(it.expected)) > 1e-6) { conflicts.push({ materialId: pid, name: names[pid], now: before }); return; }
+      if (hub[pid] && before !== counted) diffs.push({ materialId: pid, name: names[pid], before: before, counted: counted });
+      rows.push({ id: hub[pid] ? id.replace('FGC-', CHECK_PREFIX) : id, countedAt: now.toISOString(), productId: pid, before: before, counted: counted, delta: round_(counted - before), by: by, note: note || '' });
+    });
+    appendRows_(PLAN_SHEETS.fgCounts, PLAN_COLS.fgCounts, rows);
+    return { id: id, counted: rows.length, conflicts: conflicts, diffs: diffs };
+  });
+}
+
+function addPlan_(lines) {
+  if (!lines.length) throw new Error('ยังไม่มีรายการแผนผลิต');
+  return planLocked_(function () {
+    const known = {};
+    readRows_(SHEETS.products, COLS.products).forEach(function (p) { known[p.id] = true; });
+    const now = new Date(), stamp = Utilities.formatDate(now, PLAN_TZ, 'yyMMdd-HHmmss');
+    const rows = lines.map(function (l, i) {
+      if (!known[l.productId]) throw new Error('ไม่พบสินค้า ' + l.productId);
+      if (!(Number(l.qty) > 0) || !isFinite(Number(l.qty))) throw new Error('จำนวนผลิตต้องมากกว่า 0');
+      if (!dayStr_(l.due)) throw new Error('กรุณาระบุวันกำหนดเสร็จ');
+      return { id: 'PLAN-' + stamp + '-' + (i + 1), productId: l.productId, qty: Number(l.qty), due: dayStr_(l.due), note: l.note || '', createdAt: now.toISOString() };
+    });
+    appendRows_(PLAN_SHEETS.plan, PLAN_COLS.plan, rows);
+    return { added: rows.length };
+  });
+}
+
+function deletePlan_(id) {
+  return planLocked_(function () {
+    const sh = sheet_(PLAN_SHEETS.plan, PLAN_COLS.plan);
+    const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+    for (let i = ids.length - 1; i >= 1; i--) if (String(ids[i][0]) === String(id)) { sh.deleteRow(i + 1); return { deleted: 1 }; }
+    throw new Error('ไม่พบแผน ' + id + ' อาจถูกลบไปแล้ว');
+  });
+}
+
+/** บันทึกเฉพาะช่องที่ส่งมา ช่องอื่นของแถวเดิมคงไว้ */
+function saveParam_(p) {
+  const has = function (k) { return Object.prototype.hasOwnProperty.call(p, k); };
+  const numOrBlank = function (v, label) {
+    if (v === '' || v === null || v === undefined) return '';
+    if (!(Number(v) >= 0 && isFinite(Number(v)))) throw new Error(label + 'ไม่ถูกต้อง');
+    return Number(v);
+  };
+  const set = {};
+  if (has('leadTimeDays')) set.leadTimeDays = numOrBlank(p.leadTimeDays, 'ระยะเวลาสั่งซื้อ');
+  if (has('minStock')) set.minStock = numOrBlank(p.minStock, 'จำนวนขั้นต่ำ');
+  if (has('policy')) {
+    if (['', 'buy', 'make'].indexOf(p.policy || '') < 0) throw new Error('วิธีจัดหาไม่ถูกต้อง');
+    set.policy = p.policy || '';
+  }
+  return planLocked_(function () {
+    const cols = PLAN_COLS.params, sh = sheet_(PLAN_SHEETS.params, cols);
+    const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues().map(function (r) { return String(r[0]); });
+    const at = ids.indexOf(String(p.materialId), 1);
+    if (at > 0) Object.keys(set).forEach(function (k) { sh.getRange(at + 1, cols.indexOf(k) + 1).setValue(set[k]); });
+    else { set.materialId = p.materialId; appendRows_(PLAN_SHEETS.params, cols, [set]); }
+    return { saved: 1 };
+  });
+}
+
+/* ======================= PURE HELPERS ======================= */
+function round_(n) { return Math.round(n * 1e6) / 1e6; }
+
+/** คืน 'yyyy-MM-dd' ตามเวลาไทย หรือ '' (รองรับ Date, ISO, yyyy-MM-dd และ d/m/yyyy ทั้ง ค.ศ. และ พ.ศ.) */
+function dayStr_(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (Object.prototype.toString.call(v) !== '[object Date]') {
+    const s = String(v).trim();
+    let y, mo, d, m;
+    if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+    if (m) {
+      if (y > 2400) y -= 543;
+      const t = new Date(Date.UTC(y, mo - 1, d));
+      return t.getUTCMonth() === mo - 1 ? t.toISOString().slice(0, 10) : '';
+    }
+    v = new Date(s);
+  }
+  const ms = v.getTime();
+  return isNaN(ms) ? '' : new Date(ms + 7 * 36e5).toISOString().slice(0, 10);
+}
+function fgAdjust_(rows) {
+  const o = {};
+  (rows || []).forEach(function (c) { if (String(c.id || '').indexOf(CHECK_PREFIX) !== 0) o[c.productId] = (o[c.productId] || 0) + (Number(c.delta) || 0); });
+  return o;
+}
+function addDays_(day, n) { return new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
+
+/* สถานะในชีตเป็นข้อความอิสระ จึงตีความด้วยคำสำคัญที่นี่ที่เดียว และหน้า "ตรวจข้อมูล" จะแสดงผลการตีความให้เห็น */
+function woOpen_(s) {
+  s = String(s || '');
+  if (/ยังไม่|ไม่เสร็จ|incomplete|not /i.test(s)) return true;
+  return !/เสร็จ|ปิด|ยกเลิก|complete|done|closed|cancel|finish/i.test(s);
+}
+function prState_(s) {
+  s = String(s || '');
+  if (/ไม่อนุมัติ|ปฏิเสธ|ยกเลิก|reject|cancel/i.test(s)) return 'closed';
+  if (/รอรับ|ยังไม่|awaiting/i.test(s)) return 'ordered';
+  if (/^รับ|รับ(ของ|สินค้า|เข้า|แล้ว|ครบ)|ปิด|received|closed|done|complete/i.test(s)) return 'closed';
+  if (/^อนุมัติ|อนุมัติแล้ว|approved|สั่งซื้อแล้ว|ordered/i.test(s)) return 'ordered';
+  return 'pending';
+}
+/** ref ของ StockLog อ้างถึงเอกสารนี้หรือไม่ (WO-1 ต้องไม่ตรงกับ WO-10) */
+function refHas_(ref, id) {
+  const r = String(ref || ''), k = String(id || '');
+  if (!k) return false;
+  for (let i = r.indexOf(k); i >= 0; i = r.indexOf(k, i + 1)) {
+    if (!/[A-Za-z0-9]/.test(r.charAt(i - 1)) && !/[A-Za-z0-9]/.test(r.charAt(i + k.length))) return true;
+  }
+  return false;
+}
+/** เวลาในระบบเดิมกรอกแบบ ชม.นาที เช่น 1.30 = 1 ชั่วโมง 30 นาที */
+function hmHours_(v) {
+  v = Number(v) || 0;
+  const h = Math.trunc(v);
+  return h + Math.round((v - h) * 100) / 60;
+}
+/** ตัวคูณเผื่อของเสีย สูตรเดียวกับระบบเดิม: ÷ (1 - scrap%) */
+function scrapUp_(p) { const s = Number(p.scrapPct) || 0; return s > 0 && s < 100 ? 1 / (1 - s / 100) : 1; }
+/** จำนวนที่ออกจากคลัง (+) หรือรับเข้า (-) ของแถว StockLog */
+function outQty_(l) {
+  const q = Number(l.qty) || 0, t = String(l.type || '');
+  if (q < 0) return -q;
+  if (/รับ|คืน|เข้า|\bin\b|receive|return/i.test(t)) return -q;
+  return /ออก|เบิก|ใช้|ตัด|\bout\b|issue|consume|use/i.test(t) ? q : 0;
+}
+
+/* ======================= PLANNING ENGINE ======================= */
+/**
+ * จัดสรรสต็อกให้งานที่ต้องใช้ก่อนเรียงตามวัน: ของในคลัง -> ของที่กำลังเข้าและทันเวลา -> ของที่เข้าช้า
+ * -> ชิ้นส่วนที่ผลิตเองได้จะแตก BOM ลงไปอีกชั้น -> ที่เหลือคือของขาดที่ต้องสั่งซื้อ
+ */
+function planCompute_(raw, extra, today) {
+  const st = raw.state, checks = [];
+  const settings = {};
+  Object.keys(PLAN_DEFAULTS).forEach(function (k) { settings[k] = PLAN_DEFAULTS[k]; });
+  (raw.settings || []).forEach(function (s) { if (s.key in settings && s.value !== '' && Number(s.value) >= 0) settings[s.key] = Number(s.value); });
+  Object.keys(PLAN_CHOICES).forEach(function (k) { settings[k] = PLAN_CHOICES[k][0]; });
+  (raw.settings || []).forEach(function (s) { if (PLAN_CHOICES[s.key] && PLAN_CHOICES[s.key].indexOf(String(s.value).trim()) >= 0) settings[s.key] = String(s.value).trim(); });
+  const basis = function (p) { return settings.bomBasis === 'unit' ? 1 : (p.lotSize || 1); };
+  const check = function (level, title, detail) { checks.push({ level: level, title: title, detail: detail }); };
+
+  const prod = {}, params = {}, item = {}, lastCount = {}, price = {};
+  st.products.forEach(function (p) { prod[p.id] = p; });
+  (raw.params || []).forEach(function (p) { params[p.materialId] = p; });
+  (raw.counts || []).forEach(function (c) { if (!lastCount[c.materialId] || String(c.countedAt) > String(lastCount[c.materialId].countedAt)) lastCount[c.materialId] = c; });
+  (st.purchasePriceHistory || []).forEach(function (h) {
+    const d = dayStr_(h.date);
+    if (h.price > 0 && (!price[h.materialId] || d >= price[h.materialId].date)) price[h.materialId] = { date: d, price: h.price, supplier: h.supplier, prev: 0 };
+  });
+
+  // ราคารอบก่อน = ราคาล่าสุดที่ซื้อก่อนวันของราคาปัจจุบัน ใช้บอกว่าต้นทุนขยับจากอะไร
+  const prevDay = {};
+  (st.purchasePriceHistory || []).forEach(function (h) {
+    const d = dayStr_(h.date), c = price[h.materialId];
+    if (h.price > 0 && c && d < c.date && d >= (prevDay[h.materialId] || '')) { prevDay[h.materialId] = d; c.prev = h.price; }
+  });
+
+  // ราคาสูงสุดในประวัติ ทั้งหมด และเฉพาะก่อนการซื้อครั้งล่าสุด
+  const top = {};
+  (st.purchasePriceHistory || []).forEach(function (h) {
+    const c = price[h.materialId];
+    if (!c || !(h.price > 0)) return;
+    const t = top[h.materialId] || (top[h.materialId] = { all: 0, before: 0 });
+    t.all = Math.max(t.all, h.price);
+    if (dayStr_(h.date) < c.date) t.before = Math.max(t.before, h.price);
+  });
+  /** ต้นทุนต่อหน่วยที่ใช้ในสูตร { now, prev } ลำดับเดียวกับระบบเดิม: กำหนดเอง, ซื้อเป็นแผ่นใหญ่, ประวัติซื้อ, ราคาที่กรอก */
+  const costOfMat = function (m, ratio) {
+    if (typeof m.costOverride === 'number' && m.costOverride >= 0) return { now: m.costOverride, prev: m.costOverride };
+    if (m.bulk && m.bulk.yieldQty) {
+      const usable = m.bulk.yieldQty * (1 - (m.bulk.wastePct || 0) / 100), c = (usable > 0 ? m.bulk.bulkCost / usable : m.unitCost || 0) / ratio;
+      return { now: c, prev: c };
+    }
+    const h = price[m.id], t = top[m.id];
+    if (!h) { const u = (m.unitCost || 0) / ratio; return { now: u, prev: u }; }
+    const now = settings.priceBasis === 'max' ? t.all : h.price, prev = settings.priceBasis === 'max' ? t.before : h.prev;
+    return { now: now / ratio, prev: (prev || now) / ratio };
+  };
+
+  const hub = st.hubInfo || { items: {}, missing: [], missingProducts: [], asOf: '', error: '' };
+  const addItem = function (m, fromBom) {
+    const pr = params[m.id] || {}, h = price[m.id], ratio = m.purchaseToUsageRatio > 0 ? m.purchaseToUsageRatio : 1;
+    const hasBom = !!(prod[m.id] && prod[m.id].bom.length);
+    const cost = costOfMat(m, ratio), fromHub = hub.items[m.id], cnt = lastCount[m.id];
+    item[m.id] = {
+      id: m.id, name: m.name || m.id, category: m.category || '', unit: m.unit || '', onHand: Math.max(0, m.stock || 0), rawStock: m.stock || 0,
+      min: m.min || 0, safety: m.safety || 0, moq: m.minOrderQty || 0, ratio: ratio, purchaseUnit: m.purchaseUnit || m.unit || '',
+      supplier: m.supplier || (h && h.supplier) || '', price: h ? h.price : cost.now * ratio, priceDate: h ? h.date : '', cost: cost.now, costPrev: cost.prev, override: typeof m.costOverride === 'number' && m.costOverride >= 0,
+      source: !fromHub ? 'local' : fromHub.stale ? 'old' : 'hub', stockAt: fromHub ? fromHub.at : '', minFromHub: m.hubMin > 0 && m.min === m.hubMin,
+      countDiff: cnt && String(cnt.id).indexOf(CHECK_PREFIX) === 0 && dayStr_(cnt.countedAt) >= hub.asOf.slice(0, 10) ? Number(cnt.delta) || 0 : 0,
+      lead: (pr.leadTimeDays === '' || pr.leadTimeDays === undefined || pr.leadTimeDays === null) ? settings.defaultLeadTimeDays : Number(pr.leadTimeDays) || 0,
+      leadSet: !(pr.leadTimeDays === '' || pr.leadTimeDays === undefined || pr.leadTimeDays === null), policySet: pr.policy || '',
+      policy: hasBom && pr.policy !== 'buy' ? 'make' : 'buy', hasBom: hasBom,
+      countedAt: lastCount[m.id] ? dayStr_(lastCount[m.id].countedAt) : '', countedBy: lastCount[m.id] ? lastCount[m.id].by : '',
+      pool: Math.max(0, m.stock || 0), inc: [], demand: 0, reserved: 0, short: 0, make: 0, needBy: '', users: {}, missing: !!fromBom,
+    };
+    return item[m.id];
+  };
+  st.materials.forEach(function (m) { addItem(m); });
+  const get = function (id) {
+    if (item[id]) return item[id];
+    const p = prod[id];
+    return addItem(p ? { id: id, name: p.name, unit: p.unit, stock: p.stock, category: p.category } : { id: id, name: id, stock: 0 }, !p);
+  };
+
+  /* ---- ของที่กำลังเข้า: ใบขอซื้อที่ยังไม่รับครบ และใบสั่งผลิตชิ้นส่วน ---- */
+  const orders = hub.orders || { sure: {}, ask: {}, covered: {}, asOf: '', staleDays: 0 };
+  Object.keys(orders.sure).forEach(function (id) {
+    orders.sure[id].forEach(function (o) { get(id).inc.push({ qty: o.left, left: o.left, eta: o.due, overdue: false, ref: o.ref }); });
+  });
+  const prStatuses = {}, woStatuses = {};
+  (st.purchaseRequests || []).forEach(function (r) {
+    const s = prState_(r.status);
+    prStatuses[r.status || '(ว่าง)'] = { closed: 'ปิดแล้ว ไม่นับเป็นของเข้า', ordered: 'อนุมัติแล้ว นับเป็นของเข้า', pending: 'รออนุมัติ นับเป็นของเข้า' }[s];
+    if (s === 'closed') return;
+    (r.items || []).forEach(function (it) {
+      const m = get(it.materialId);
+      let got = 0;
+      (st.stockLog || []).forEach(function (l) { if (l.materialId === it.materialId && refHas_(l.ref, r.id)) got += Math.max(0, -outQty_(l)); });
+      const left = round_(it.qty - Math.max(got, orders.covered[r.id + '|' + it.materialId] || 0));
+      if (left <= 0) return;
+      const eta = addDays_(dayStr_(r.approvedDate) || dayStr_(r.requestedDate) || today, m.lead);
+      m.inc.push({ qty: left, left: left, eta: eta < today ? today : eta, overdue: eta < today, ref: r.id, pending: s === 'pending' });
+    });
+  });
+
+  const stepOrder = {};
+  (st.productionSteps || []).forEach(function (s, i) { stepOrder[s] = i; });
+  const jobs = [];
+  st.workOrders.forEach(function (w) {
+    const open = woOpen_(w.status), p = prod[w.productId];
+    woStatuses[w.status || '(ว่าง)'] = open ? 'ยังเปิดอยู่ นำมาคำนวณ' : 'ปิดแล้ว ไม่นำมาคำนวณ';
+    if (!open) return;
+    if (!p) { check('error', 'ใบสั่งผลิต ' + w.id + ' อ้างสินค้าที่ไม่มีในระบบ', w.productId); return; }
+    const logs = (st.dailyLogs || []).filter(function (l) { return l.woId === w.id; });
+    // ขั้นสุดท้าย = ขั้นที่ใช้ในสูตรรวม QC ตามลำดับขั้นตอนผลิต (นิยามเดียวกับระบบเดิม)
+    const used = { QC: 1 };
+    p.bom.forEach(function (b) { (b.steps || []).forEach(function (s) { used[s] = 1; }); });
+    const route = (st.productionSteps || []).filter(function (s) { return used[s]; });
+    const last = route[route.length - 1];
+    const done = logs.reduce(function (t, l) { return t + (l.step === last ? Math.max(0, l.qty - l.defect) : 0); }, 0);
+    const issued = {};
+    (st.stockLog || []).forEach(function (l) {
+      if (refHas_(l.ref, w.id) || logs.some(function (g) { return g.id && String(l.ref) === String(g.id); })) issued[l.materialId] = (issued[l.materialId] || 0) + outQty_(l);
+    });
+    const anyIssued = Object.keys(issued).some(function (k) { return issued[k] > 0; });
+    if ((w.started || logs.length) && !anyIssued) check('warn', w.id + ' เริ่มผลิตแล้วแต่ไม่พบการเบิกวัตถุดิบ', 'ระบบจึงยังจองวัตถุดิบเต็มจำนวน ถ้าเบิกไปแล้วให้บันทึกใน StockLog โดยใส่เลขใบสั่งผลิตในช่อง ref');
+    const due = dayStr_(w.due);
+    if (!due) check('warn', w.id + ' ไม่มีวันกำหนดเสร็จ', 'ระบบถือว่าต้องใช้วัตถุดิบวันนี้');
+    jobs.push({ id: w.id, type: 'WO', productId: p.id, qty: w.targetQty, done: done, due: due, started: w.started || logs.length > 0, issued: issued });
+    if (item[p.id] && w.targetQty > done) item[p.id].inc.push({ qty: w.targetQty - done, left: w.targetQty - done, eta: due && due > today ? due : today, overdue: !!due && due < today, ref: w.id, wo: true });
+  });
+  const addPlanJob = function (r, sim) {
+    if (!prod[r.productId]) { check('error', 'แผนผลิต ' + r.id + ' อ้างสินค้าที่ไม่มีในระบบ', r.productId); return; }
+    if (Number(r.qty) > 0) jobs.push({ id: r.id, type: sim ? 'SIM' : 'PLAN', productId: r.productId, qty: Number(r.qty), done: 0, due: dayStr_(r.due), note: r.note || '', issued: {} });
+  };
+  (raw.plan || []).forEach(function (r) { addPlanJob(r, false); });
+  // แผนผลิตจากหน้า "วางแผนผลิต (MRP)" เดิม: นับเฉพาะรายการที่ยังไม่ได้ออกใบสั่งผลิต
+  const usedWo = {}, lapsed = [];
+  (st.productionPlans || []).forEach(function (pl) {
+    (pl.lines || []).forEach(function (ln, i) {
+      const lot = (prod[ln.productId] || {}).lotSize || 1, qty = Math.ceil(round_((Number(ln.targetQty) || 0) / lot)) * lot;
+      const made = st.workOrders.filter(function (w) {
+        return !usedWo[w.id] && w.productId === ln.productId && ((ln.lotNo && w.lotNo === ln.lotNo) || (Number(w.targetQty) === qty && dayStr_(w.created) >= dayStr_(pl.createdDate)));
+      })[0];
+      if (made) { usedWo[made.id] = 1; return; }
+      if (ln.deliveryDate && dayStr_(ln.deliveryDate) < today) { lapsed.push(pl.id); return; }
+      addPlanJob({ id: pl.id + (pl.lines.length > 1 ? '/' + (i + 1) : ''), productId: ln.productId, qty: qty, due: ln.deliveryDate }, false);
+    });
+  });
+  if (lapsed.length) check('warn', 'แผนผลิตเลยวันส่งมอบและยังไม่มีใบสั่งผลิต ' + lapsed.length + ' รายการ', lapsed.join(', ') + ' ระบบไม่จองวัตถุดิบให้ ถ้ายังจะผลิตให้แก้วันส่งมอบ');
+  (extra || []).forEach(function (r, i) { addPlanJob({ id: 'จำลอง ' + (i + 1), productId: r.productId, qty: r.qty, due: r.due }, true); });
+
+  jobs.forEach(function (j) { const n = j.due ? addDays_(j.due, -settings.productionLeadDays) : today; j.need = n < today ? today : n; j.lateDue = !!j.due && j.due < today; });
+  const rank = { WO: 0, PLAN: 1, SIM: 2 };
+  // การจำลองต่อท้ายเสมอ จึงเห็นผลกระทบโดยไม่แย่งของจากงานจริง
+  jobs.sort(function (a, b) { return (a.type === 'SIM') - (b.type === 'SIM') || (a.need < b.need ? -1 : a.need > b.need ? 1 : 0) || ((a.due || '') < (b.due || '') ? -1 : (a.due || '') > (b.due || '') ? 1 : 0) || rank[a.type] - rank[b.type] || (a.id < b.id ? -1 : 1); });
+  Object.keys(item).forEach(function (k) { item[k].inc.sort(function (a, b) { return a.eta < b.eta ? -1 : a.eta > b.eta ? 1 : 0; }); });
+
+  const alloc = function (id, qty, job, path, parent, steps, issuedQty) {
+    const m = get(id), line = { id: id, name: m.name, unit: m.unit, need: round_(qty), issued: round_(issuedQty || 0), stock: 0, soon: 0, late: 0, make: 0, short: 0, eta: '', refs: [], parent: parent || '', depth: path.length - 1, steps: steps || [] };
+    job.lines.push(line);
+    m.demand += qty;
+    m.users[job.id] = (m.users[job.id] || 0) + qty;
+    let left = qty;
+    const take = Math.min(m.pool, left);
+    m.pool -= take; m.reserved += take; line.stock = round_(take); left -= take;
+    m.inc.forEach(function (s) {
+      if (left <= 1e-9 || s.left <= 1e-9 || s.ref === job.id) return;
+      const t = Math.min(s.left, left);
+      s.left -= t; left -= t;
+      if (s.eta <= job.need) line.soon += t; else line.late += t;
+      if (s.eta > line.eta) line.eta = s.eta;
+      if (line.refs.indexOf(s.ref) < 0) line.refs.push(s.ref);
+    });
+    let ready = take, onTime = take + line.soon;
+    if (left > 1e-9) {
+      if (m.policy === 'make' && path.indexOf(id) < 0) {
+        const p = prod[id];
+        line.make = round_(left); m.make += left;
+        if (!m.makeBy || job.need < m.makeBy) m.makeBy = job.need;
+        let r1 = 1, r2 = 1;
+        p.bom.forEach(function (b) {
+          const need = b.qty / basis(p) * left * scrapUp_(p);
+          if (!(need > 0)) return;
+          const c = alloc(b.materialId, need, job, path.concat(id), id, b.steps);
+          r1 = Math.min(r1, c.ready); r2 = Math.min(r2, c.onTime);
+        });
+        ready += left * r1; onTime += left * r2;
+      } else {
+        line.short = round_(left); m.short += left;
+        if (!m.needBy || job.need < m.needBy) m.needBy = job.need;
+      }
+    }
+    line.soon = round_(line.soon); line.late = round_(line.late);
+    line.status = line.short > 0 ? 'short' : line.late > 0 ? 'late' : line.make > 0 ? 'make' : line.soon > 0 ? 'soon' : 'ok';
+    return { ready: qty > 0 ? ready / qty : 1, onTime: qty > 0 ? onTime / qty : 1 };
+  };
+
+  jobs.forEach(function (j) {
+    const p = prod[j.productId];
+    j.name = p.name; j.unit = p.unit; j.lines = [];
+    if (!p.bom.length) check('error', p.id + ' ไม่มีสูตร BOM', 'คำนวณวัตถุดิบของ ' + j.id + ' ไม่ได้');
+    let r1 = 1, r2 = 1;
+    const blocked = {};
+    p.bom.forEach(function (b) {
+      const gross = b.qty / basis(p) * j.qty * scrapUp_(p);
+      if (!(gross > 0)) return;
+      const issued = Math.min(gross, Math.max(0, j.issued[b.materialId] || 0)), rest = gross - issued;
+      const c = alloc(b.materialId, rest, j, [j.productId], '', b.steps, issued);
+      const a = (issued + rest * c.ready) / gross, t = (issued + rest * c.onTime) / gross;
+      r1 = Math.min(r1, a); r2 = Math.min(r2, t);
+      if (a < 1 - 1e-9 && b.steps[0]) blocked[b.steps[0]] = true;
+    });
+    if (!p.bom.length) { r1 = 0; r2 = 0; }
+    j.canNow = Math.min(j.qty, Math.floor(j.qty * r1 + 1e-6));
+    j.canOnTime = Math.max(j.canNow, Math.min(j.qty, Math.floor(j.qty * r2 + 1e-6)));
+    j.blockedStep = Object.keys(blocked).sort(function (a, b) { return (stepOrder[a] || 0) - (stepOrder[b] || 0); })[0] || '';
+    j.status = r1 >= 1 - 1e-9 ? 'ready' : r2 >= 1 - 1e-9 ? 'waiting' : 'short';
+    j.shortCount = Object.keys(j.lines.reduce(function (o, l) { if (l.short > 0) o[l.id] = 1; return o; }, {})).length;
+    j.issuedValue = 0;
+    Object.keys(j.issued).forEach(function (k) { const m = item[k]; if (m) j.issuedValue += Math.max(0, j.issued[k]) * m.cost; });
+    j.issuedValue = Math.round(j.issuedValue * 100) / 100;
+    delete j.issued;
+  });
+
+  /* ---- สรุปรายวัตถุดิบ และคำแนะนำสั่งซื้อ ---- */
+  const materials = Object.keys(item).map(function (k) {
+    const m = item[k];
+    const incoming = m.inc.reduce(function (t, s) { return t + s.qty; }, 0), incLeft = m.inc.reduce(function (t, s) { return t + s.left; }, 0);
+    const target = Math.max(m.min, m.safety), free = m.pool + incLeft;
+    const refill = Math.max(0, target - free);
+    const qty = round_(m.short + refill);
+    const out = {
+      id: m.id, name: m.name, category: m.category, unit: m.unit, onHand: round_(m.onHand), rawStock: m.rawStock, min: m.min, safety: m.safety, reserved: round_(m.reserved),
+      available: round_(m.pool), incoming: round_(incoming), incomingRefs: m.inc.map(function (s) { return { ref: s.ref, qty: round_(s.qty), eta: s.eta, pending: !!s.pending, overdue: s.overdue }; }),
+      demand: round_(m.demand), short: round_(m.short), make: round_(m.make), policy: m.policy, hasBom: m.hasBom, policySet: m.policySet, lead: m.lead, leadSet: m.leadSet,
+      countedAt: m.countedAt, countedBy: m.countedBy, countDiff: m.countDiff, ask: orders.ask[m.id] || [], source: m.source, stockAt: m.stockAt, minFromHub: m.minFromHub, supplier: m.supplier, price: m.price, priceDate: m.priceDate, users: Object.keys(m.users),
+      status: m.short > 1e-9 ? 'short' : m.pool < target - 1e-9 ? 'low' : 'ok', buy: null,
+    };
+    if (qty > 1e-9 && m.policy === 'buy') {
+      const pq = Math.ceil(round_(Math.max(qty, m.moq) / m.ratio));
+      const needBy = m.short > 1e-9 ? m.needBy : '', orderBy = needBy ? addDays_(needBy, -m.lead) : '';
+      out.buy = { need: qty, qty: pq, useQty: round_(pq * m.ratio), unit: m.purchaseUnit, needBy: needBy, orderBy: orderBy, late: !!orderBy && orderBy < today, eta: addDays_(today, m.lead), cost: m.price > 0 ? Math.round(pq * m.price * 100) / 100 : null };
+    }
+    return out;
+  });
+
+  /*
+   * ---- ต้นทุนมาตรฐานต่อหน่วย สูตรเดียวกับหน้าต้นทุนของระบบเดิม ----
+   * ชิ้นส่วนที่เปิด "ใช้เป็นวัตถุดิบในสูตรอื่น" คิดจากต้นทุนเต็มของสูตรตัวเอง รวมแรงงานและโสหุ้ยของชิ้นส่วน
+   * แยกยอดวัตถุดิบ แรงงาน โสหุ้ยไว้ทุกชั้น เพื่อให้เห็นว่าเงินไปอยู่ที่ไหน
+   */
+  const memo = {};
+  const roll = function (id, path) {
+    if (memo[id]) return memo[id];
+    const p = prod[id], out = { mat: 0, matPrev: 0, labor: 0, oh: 0, ohPrev: 0, hours: 0, parts: [], noPrice: {} }, scrap = scrapUp_(p);
+    let own = 0;
+    Object.keys(p.laborByStep || {}).forEach(function (s) {
+      const l = p.laborByStep[s] || {}, h = hmHours_(l.hours) / basis(p);
+      out.hours += h; own += h * (Number(l.rate) || 0);
+    });
+    out.labor = own;
+    p.bom.forEach(function (b) {
+      const m = get(b.materialId), sub = prod[b.materialId], qty = b.qty / basis(p) * scrap;
+      if (!(qty > 0)) return;
+      if (sub && sub.bom.length && !m.override && m.policySet !== 'buy' && (sub.usableAsMaterial || !(m.cost > 0)) && path.indexOf(b.materialId) < 0) {
+        const c = roll(b.materialId, path.concat(b.materialId));
+        out.mat += c.mat * qty; out.matPrev += c.matPrev * qty; out.labor += c.labor * qty; out.hours += c.hours * qty; out.oh += c.oh * qty; out.ohPrev += c.ohPrev * qty;
+        Object.keys(c.noPrice).forEach(function (k) { out.noPrice[k] = 1; });
+        out.parts.push({ id: m.id, name: m.name, unit: m.unit, qty: round_(qty), cost: (c.mat + c.labor + c.oh) * qty, prev: (c.matPrev + c.labor + c.ohPrev) * qty, made: true });
+        return;
+      }
+      if (!(m.cost > 0)) out.noPrice[m.id] = 1;
+      out.mat += m.cost * qty; out.matPrev += m.costPrev * qty;
+      out.parts.push({ id: m.id, name: m.name, unit: m.unit, qty: round_(qty), cost: m.cost * qty, prev: m.costPrev * qty, made: false });
+    });
+    out.rate = (p.overheadPct === undefined || p.overheadPct === null || isNaN(p.overheadPct) ? 10 : p.overheadPct) / 100;
+    const all = settings.overheadBase === 'all';
+    out.oh += (all ? out.mat + out.labor + out.oh : own) * out.rate;
+    out.ohPrev += (all ? out.matPrev + out.labor + out.ohPrev : own) * out.rate;
+    return (memo[id] = out);
+  };
+  const money = function (n) { return Math.round(n * 100) / 100; };
+  const costOf = {};
+  const costs = st.products.filter(function (p) { return p.bom.length; }).map(function (p) {
+    const c = roll(p.id, [p.id]), total = c.mat + c.labor + c.oh, totalPrev = c.matPrev + c.labor + c.ohPrev;
+    costOf[p.id] = total;
+    return {
+      id: p.id, name: p.name, unit: p.unit, active: p.active, isPart: !!item[p.id], price: p.price || 0, material: money(c.mat), labor: money(c.labor), hours: round_(c.hours), overhead: money(c.oh), overheadPct: round_(c.rate * 100),
+      total: money(total), totalPrev: money(totalPrev), markupPct: p.markupPct || 0, target: money(total * (1 + (p.markupPct || 0) / 100)),
+      margin: p.price > 0 ? money(p.price - total) : null, marginPct: p.price > 0 ? (p.price - total) / p.price * 100 : null, noPrice: Object.keys(c.noPrice),
+      parts: c.parts.map(function (x) { return { id: x.id, name: x.name, unit: x.unit, qty: x.qty, made: x.made, cost: money(x.cost), prev: money(x.prev) }; }).sort(function (a, b) { return b.cost - a.cost; }),
+    };
+  });
+  jobs.forEach(function (j) {
+    const p = prod[j.productId], logs = j.type === 'WO' ? (st.dailyLogs || []).filter(function (l) { return l.woId === j.id; }) : [];
+    j.stdCost = money((costOf[p.id] || 0) * j.qty);
+    j.stdMaterial = money((memo[p.id] ? memo[p.id].mat : 0) * j.qty);
+    j.revenue = money((p.price || 0) * j.qty);
+    j.defect = logs.reduce(function (t, l) { return t + (l.defect || 0); }, 0);
+    j.defectCost = money(j.defect * (costOf[p.id] || 0));
+  });
+
+  /* ---- สินค้าสำเร็จรูป (ชิ้นส่วนที่อยู่ในทะเบียนวัตถุดิบคุมที่หน้าสต็อกวัตถุดิบแล้ว) ---- */
+  const adj = fgAdjust_(raw.fgCounts), fgLast = {}, since = addDays_(today, -SALES_WINDOW_DAYS), regMat = {};
+  (raw.fgCounts || []).forEach(function (c) { if (!fgLast[c.productId] || String(c.countedAt) > String(fgLast[c.productId].countedAt)) fgLast[c.productId] = c; });
+  st.materials.forEach(function (m) { regMat[m.id] = 1; });
+  const fg = st.products.filter(function (p) { return !regMat[p.id]; }).map(function (p) {
+    const h = hub.items[p.id], onHand = round_((p.stock || 0) + (h ? 0 : adj[p.id] || 0)), mine = jobs.filter(function (j) { return j.productId === p.id && j.type !== 'SIM'; });
+    const wip = mine.reduce(function (t, j) { return t + Math.max(0, j.qty - j.done); }, 0);
+    const sold = (st.sales || []).reduce(function (t, x) { const d = dayStr_(x.date); return t + (x.productId === p.id && d > since && d <= today ? Number(x.qty) || 0 : 0); }, 0);
+    const pr = params[p.id] || {}, min = Number(pr.minStock) || 0, perDay = sold / SALES_WINDOW_DAYS;
+    const gap = Math.max(0, min - Math.max(0, onHand) - wip), lot = p.lotSize || 1;
+    return {
+      id: p.id, name: p.name, unit: p.unit, active: p.active, onHand: onHand, source: !h ? 'local' : h.stale ? 'old' : 'hub', stockAt: h ? h.at : '', wip: round_(wip), nextDue: mine.map(function (j) { return j.due; }).filter(Boolean).sort()[0] || '',
+      sold: sold, cover: perDay > 0 ? Math.max(0, Math.floor(onHand / perDay)) : null, min: min, suggest: gap > 0 ? Math.ceil(round_(gap / lot)) * lot : 0,
+      costValue: money(Math.max(0, onHand) * (costOf[p.id] || 0)), saleValue: money(Math.max(0, onHand) * (p.price || 0)),
+      status: onHand < 0 ? 'neg' : onHand < min ? 'low' : onHand === 0 ? 'none' : 'ok', countedAt: fgLast[p.id] ? dayStr_(fgLast[p.id].countedAt) : '',
+    };
+  });
+  const negFg = fg.filter(function (f) { return f.onHand < 0; });
+  if (negFg.length) check('error', 'สินค้าสำเร็จรูปติดลบ ' + negFg.length + ' รายการ', negFg.map(function (f) { return f.id + ' ' + f.name; }).join(', '));
+  const loss = costs.filter(function (c) { return c.active && c.margin !== null && c.margin < 0; });
+  if (loss.length) check('error', 'ราคาขายต่ำกว่าต้นทุน ' + loss.length + ' สินค้า', loss.map(function (c) { return c.id + ' ' + c.name; }).join(', '));
+  const noLabor = costs.filter(function (c) { return !(c.labor > 0); });
+  if (noLabor.length) check('warn', 'ไม่มีค่าแรงใน ' + noLabor.length + ' สูตร', noLabor.map(function (c) { return c.id + ' ' + c.name; }).join(', ') + ' ต้นทุนจึงต่ำกว่าจริง');
+  if (settings.bomBasis === 'lot') check('info', 'จำนวนใน BOM และชั่วโมงแรงงานถือเป็นต่อล็อต', 'ถ้าเป็นต่อชุด ให้เพิ่ม bomBasis = unit ในชีต PlanningSettings');
+
+  /* ---- ตรวจความพร้อมของข้อมูล ---- */
+  const names = function (a) { return a.slice(0, 6).map(function (m) { return m.id + ' ' + m.name; }).join(', ') + (a.length > 6 ? ' และอีก ' + (a.length - 6) + ' รายการ' : ''); };
+  const inBom = {};
+  st.products.forEach(function (p) { p.bom.forEach(function (b) { inBom[b.materialId] = 1; }); });
+  if (hub.error) check('error', hub.asOf ? 'อ่าน Data Hub รอบล่าสุดไม่ได้ ใช้ยอดที่ดึงไว้ก่อนหน้า' : 'ยังดึงสต็อกจาก Data Hub ไม่ได้ ใช้ยอดที่บันทึกในระบบนี้', hub.error);
+  if (hub.asOf) {
+    const days = Math.round((Date.parse(today) - Date.parse(hub.asOf.slice(0, 10))) / 864e5);
+    if (days > 2) check('error', 'ยอดสต็อกจาก ECOUNT เก่า ' + days + ' วัน', 'ให้ส่งรายงานสินค้าคงคลังตามคลังของ ' + hub.company + ' เข้า Data Hub อีกครั้ง');
+    const old = materials.filter(function (m) { return m.source === 'old'; }), gone = materials.filter(function (m) { return m.source === 'local'; });
+    if (old.length) check('warn', 'ยอด ' + old.length + ' รายการมาจากรายงานเก่า', old.map(function (m) { return m.id + ' ' + m.name + ' (' + m.stockAt.slice(0, 10) + ')'; }).join(', ') + ' ไม่มีในรายงานรอบล่าสุด ให้ตรวจของจริง');
+    if (gone.length) check('warn', 'ไม่พบ ' + gone.length + ' รหัสใน Data Hub ของ ' + hub.company, gone.map(function (m) { return m.id + ' ' + m.name; }).join(', ') + ' ใช้ยอดที่บันทึกในระบบนี้ ให้นับหรือแก้รหัสให้ตรงกับ ECOUNT');
+    const diff = materials.filter(function (m) { return m.countDiff; });
+    if (diff.length) check('error', 'ยอดนับไม่ตรงกับ ECOUNT ' + diff.length + ' รายการ', diff.map(function (m) { return m.id + ' ' + m.name + ' ต่าง ' + m.countDiff; }).join(', ') + ' ให้ปรับยอดใน ECOUNT');
+  }
+  if (orders.error) check('error', orders.asOf ? 'อ่านใบสั่งซื้อจาก Data Hub รอบล่าสุดไม่ได้' : 'ยังดึงใบสั่งซื้อจาก Data Hub ไม่ได้ แผนนี้ยังไม่ได้หักของที่สั่งไว้ใน ECOUNT', orders.error);
+  if (orders.staleDays > 2) check('error', 'รายงานใบสั่งซื้อและการรับของเก่ากว่าสต็อก ' + orders.staleDays + ' วัน', 'ใบสั่งซื้อถึง ' + orders.asOf.slice(0, 10) + ' การรับของถึง ' + orders.receiptAsOf.slice(0, 10) + ' ให้ส่งรายงานทั้งสองเข้า Data Hub อีกครั้ง ไม่เช่นนั้นของที่เพิ่งสั่งหรือเพิ่งรับจะยังไม่เห็นในแผน');
+  const ask = materials.filter(function (m) { return m.ask.length; });
+  if (ask.length) check('warn', 'มีใบสั่งซื้อหรือใบขอซื้อใน ECOUNT ที่ต้องยืนยันของ ' + ask.length + ' รายการ', ask.map(function (m) { return m.id + ' ' + m.name + ' (' + m.ask.map(function (o) { return o.ref + ' ค้าง ' + o.left; }).join(', ') + ')'; }).join(', ') + ' เลยกำหนดส่งหรือยังไม่มีใบสั่งซื้อ ระบบไม่ได้หักจากยอดที่ต้องสั่ง ให้ถามผู้ขายก่อนสั่งซ้ำ');
+  const lateIn = {};
+  materials.forEach(function (m) { m.incomingRefs.forEach(function (i) { if (i.overdue && !prod[m.id]) lateIn[i.ref] = 1; }); });
+  if (Object.keys(lateIn).length) check('warn', 'ใบขอซื้อเลยวันที่ควรได้ของ ' + Object.keys(lateIn).length + ' ใบ', Object.keys(lateIn).join(', ') + ' ถ้ารับของแล้วให้กด "รับของแล้ว" ในหน้าใบขอซื้อ ไม่เช่นนั้นระบบจะนับของชุดนี้ซ้ำกับยอดคงเหลือ');
+  const uncounted = materials.filter(function (m) { return m.source === 'local' && m.rawStock === 0 && !m.countedAt; });
+  if (uncounted.length) check(uncounted.length > materials.length / 2 ? 'error' : 'warn', 'วัตถุดิบ ' + uncounted.length + ' รายการมียอด 0 และยังไม่เคยนับ', 'ระบบจะมองว่าไม่มีของในคลัง ให้นับสต็อกก่อนใช้แผนสั่งซื้อ');
+  const neg = materials.filter(function (m) { return m.rawStock < 0; });
+  if (neg.length) check('error', 'สต็อกติดลบ ' + neg.length + ' รายการ', names(neg));
+  const missing = Object.keys(item).filter(function (k) { return item[k].missing; });
+  if (missing.length) check('error', 'BOM อ้างวัตถุดิบที่ไม่มีในทะเบียน', missing.join(', '));
+  const dual = materials.filter(function (m) { return m.hasBom && price[m.id] && !m.policySet; });
+  if (dual.length) check('warn', 'ชิ้นส่วน ' + dual.length + ' รายการมีทั้งสูตรผลิตและประวัติซื้อ', names(dual) + ' ตอนนี้ระบบถือว่าผลิตเอง เปลี่ยนเป็นซื้อได้ในหน้าสต็อก');
+  const split = materials.filter(function (m) { return prod[m.id] && prod[m.id].stock > 0 && Math.abs(prod[m.id].stock - m.rawStock) > 1e-6; });
+  if (split.length) check('warn', 'ยอดชิ้นส่วนในชีต Products กับ Materials ไม่ตรงกัน', names(split) + ' แผนนี้ใช้ยอดจาก Materials');
+  const noPrice = materials.filter(function (m) { return !(m.price > 0) && inBom[m.id] && m.policy === 'buy'; });
+  if (noPrice.length) check('info', 'วัตถุดิบใน BOM ' + noPrice.length + ' รายการไม่มีราคา', names(noPrice) + ' มูลค่าสั่งซื้อจึงยังไม่รวมรายการเหล่านี้');
+  const noLead = materials.filter(function (m) { return !m.leadSet && inBom[m.id] && m.policy === 'buy'; });
+  if (noLead.length) check('info', 'ใช้ระยะเวลาสั่งซื้อมาตรฐาน ' + settings.defaultLeadTimeDays + ' วัน กับ ' + noLead.length + ' รายการ', 'ใส่ระยะเวลาจริงรายตัวได้ในหน้าสต็อก วันสั่งซื้อจะแม่นขึ้น');
+
+  return {
+    today: today, settings: settings, hub: { asOf: hub.asOf, error: hub.error, company: hub.company || '', matched: materials.filter(function (m) { return m.source !== 'local'; }).length }, costs: costs, fg: fg,
+    materialValue: money(materials.reduce(function (t, m) { return t + m.onHand * item[m.id].cost; }, 0)), jobs: jobs, materials: materials, checks: checks,
+    statuses: { wo: woStatuses, pr: prStatuses }, uncounted: uncounted.length,
+    makes: materials.filter(function (m) { return m.make > 0; }).map(function (m) { return { id: m.id, name: m.name, unit: m.unit, qty: m.make, needBy: item[m.id].makeBy }; }),
+    products: st.products.map(function (p) { return { id: p.id, name: p.name, unit: p.unit, active: p.active, lotSize: p.lotSize, hasBom: p.bom.length > 0 }; }),
+    operators: st.operators || [],
+  };
+}
